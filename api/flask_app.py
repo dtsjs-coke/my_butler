@@ -24,6 +24,8 @@ from SRT import SeatType
 app = Flask(__name__)
 from api.vwap_api import vwap_bp, admin_required
 app.register_blueprint(vwap_bp, url_prefix='/vwap')
+from api.car_api import car_bp  # 내 차 관리(/car, /api/cars*) — 전부 admin 세션 필요 (ADR-0013)
+app.register_blueprint(car_bp)
 discord_client = None
 CHAT_CHANNEL_ID = int(os.getenv("CHAT_CHANNEL_ID", 0))
 # (ADR-0011) 인증 경계. API 토큰(BUTLER_API_TOKEN)은 요청 시점에 .env 에서 읽고 기본값이 없다(fail-closed).

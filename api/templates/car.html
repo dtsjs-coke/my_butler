@@ -1,0 +1,1248 @@
+{% extends 'base.html' %}
+
+{% block page_title %}내 차{% endblock %}
+
+{% block content %}
+<!--
+  내 차 관리 화면 (설계 문서 6장, ADR-0013).
+  - 이 페이지는 로그인(admin 세션) 필요. 데이터·토큰은 템플릿에 넣지 않고 GET /api/cars 로만 받는다.
+  - XSS 규칙: 사용자 데이터(별명·차종·차량번호·장소·메모)는 textContent / value / createElement 로만 DOM 에 넣는다.
+    HTML 문자열을 파싱하는 DOM API 는 이 파일에서 쓰지 않는다. 이벤트도 addEventListener 로만 붙인다.
+  - 브라우저 기본 확인/입력/알림 창 금지: 확인은 화면 내 모달, 알림은 토스트.
+-->
+<div class="space-y-6" id="car-app">
+
+    <!-- 오류 배너 -->
+    <div id="car-error-banner" class="hidden bg-amber-50 dark:bg-amber-900/20 border border-amber-300 dark:border-amber-800/40 text-amber-700 dark:text-amber-300 text-sm px-4 py-3 rounded-xl flex items-start gap-2" role="alert">
+        <i data-lucide="alert-triangle" class="w-4 h-4 flex-shrink-0 mt-0.5"></i>
+        <span id="car-error-message" class="flex-1 break-words min-w-0"></span>
+        <button type="button" id="car-retry-btn" class="flex-shrink-0 px-3 py-1 text-xs font-bold rounded-lg bg-amber-200/60 dark:bg-amber-800/40 hover:bg-amber-200 dark:hover:bg-amber-800/70 transition-colors">다시 시도</button>
+    </div>
+
+    <p id="car-loading" class="text-sm text-gray-400">불러오는 중...</p>
+
+    <!-- 차량 0대 -->
+    <div id="car-empty" class="hidden bg-white dark:bg-dark-sidebar p-8 rounded-2xl border border-gray-200 dark:border-dark-border shadow-sm text-center">
+        <div class="mx-auto w-14 h-14 rounded-2xl bg-blue-50 dark:bg-blue-900/20 flex items-center justify-center text-blue-500 mb-4">
+            <i data-lucide="car" class="w-7 h-7"></i>
+        </div>
+        <h3 class="text-lg font-bold mb-1">등록된 차량이 없습니다</h3>
+        <p class="text-sm text-gray-500 dark:text-gray-400 mb-5">차량을 등록하면 정비·점검 기록과 다음 예정을 관리할 수 있습니다.</p>
+        <button type="button" id="btn-empty-add-car" class="inline-flex items-center justify-center gap-1.5 px-5 min-h-[44px] bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold rounded-xl transition-colors">
+            <i data-lucide="plus" class="w-4 h-4"></i>
+            차량 추가
+        </button>
+    </div>
+
+    <!-- 차량 있음 -->
+    <div id="car-main" class="hidden space-y-6">
+
+        <!-- 1) 차량 선택 탭 + 추가 버튼 -->
+        <div class="flex items-center gap-2">
+            <div id="car-tabs" class="hidden flex-1 min-w-0 flex gap-2 overflow-x-auto pb-1" role="tablist" aria-label="차량 선택"></div>
+            <div id="car-tabs-spacer" class="flex-1"></div>
+            <button type="button" id="btn-add-car" class="flex-shrink-0 inline-flex items-center justify-center gap-1.5 px-4 min-h-[44px] bg-gray-100 dark:bg-dark-card hover:bg-gray-200 dark:hover:bg-dark-border text-sm font-bold rounded-xl transition-colors">
+                <i data-lucide="plus" class="w-4 h-4"></i>
+                차량 추가
+            </button>
+        </div>
+
+        <!-- 2) 차량 요약 카드 -->
+        <section id="car-summary" class="bg-white dark:bg-dark-sidebar p-5 rounded-2xl border border-gray-200 dark:border-dark-border shadow-sm" aria-label="차량 정보"></section>
+
+        <!-- 3) 다가오는 예정 -->
+        <section class="bg-white dark:bg-dark-sidebar p-5 rounded-2xl border border-gray-200 dark:border-dark-border shadow-sm" aria-labelledby="schedule-title">
+            <h3 id="schedule-title" class="text-lg font-bold flex items-center gap-2 mb-4">
+                <i data-lucide="bell-ring" class="w-5 h-5 text-orange-500"></i>
+                다가오는 예정
+            </h3>
+            <div id="schedule-list" class="space-y-3"></div>
+        </section>
+
+        <!-- 4) 관리 기록 -->
+        <section class="bg-white dark:bg-dark-sidebar p-5 rounded-2xl border border-gray-200 dark:border-dark-border shadow-sm" aria-labelledby="records-title">
+            <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+                <h3 id="records-title" class="text-lg font-bold flex items-center gap-2">
+                    <i data-lucide="wrench" class="w-5 h-5 text-green-500"></i>
+                    관리 기록
+                    <span id="record-count" class="text-sm font-medium text-gray-400"></span>
+                </h3>
+                <button type="button" id="btn-add-record" class="inline-flex items-center justify-center gap-1.5 px-4 min-h-[44px] bg-green-600 hover:bg-green-700 text-white text-sm font-bold rounded-xl transition-colors">
+                    <i data-lucide="plus" class="w-4 h-4"></i>
+                    기록 추가
+                </button>
+            </div>
+            <div class="mb-4">
+                <label for="record-filter" class="sr-only">종류 필터</label>
+                <select id="record-filter" class="w-full sm:w-56 px-4 min-h-[44px] bg-gray-100 dark:bg-dark-card border-none rounded-xl text-base sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none"></select>
+            </div>
+            <div id="record-list" class="space-y-3"></div>
+        </section>
+    </div>
+
+    <!-- 6) 휴지통 (접힘) -->
+    <details id="trash-panel" class="hidden bg-white dark:bg-dark-sidebar rounded-2xl border border-gray-200 dark:border-dark-border shadow-sm overflow-hidden group">
+        <summary class="p-5 cursor-pointer list-none flex items-center justify-between min-h-[44px]">
+            <h3 class="text-lg font-bold flex items-center gap-2">
+                <i data-lucide="trash-2" class="w-5 h-5 text-gray-400"></i>
+                <span id="trash-title">휴지통</span>
+            </h3>
+            <i data-lucide="chevron-down" class="w-5 h-5 text-gray-400 transition-transform group-open:rotate-180"></i>
+        </summary>
+        <div class="px-5 pb-5 pt-4 border-t border-gray-100 dark:border-dark-border/50 space-y-5">
+            <p class="text-xs text-gray-500 dark:text-gray-400">휴지통에 보관된 항목은 정해진 기간이 지나면 영구 삭제되며, 그 뒤에는 되돌릴 수 없습니다.</p>
+            <div id="trash-body" class="space-y-5"></div>
+        </div>
+    </details>
+</div>
+
+<!-- 토스트 -->
+<div id="toast-box" class="fixed bottom-4 inset-x-4 z-[120] flex flex-col items-center gap-2 pointer-events-none" role="status" aria-live="polite"></div>
+
+<!-- ============ 모달 (고정 HTML; 값은 열 때 textContent / value 로 채운다) ============ -->
+
+<!-- 차량 추가/수정 -->
+<div id="car-modal" class="fixed inset-0 z-[110] hidden items-end sm:items-center justify-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="car-modal-title">
+    <div class="absolute inset-0 bg-black/60 backdrop-blur-sm"></div>
+    <div class="relative bg-white dark:bg-dark-sidebar w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl shadow-2xl border border-gray-200 dark:border-dark-border max-h-[92vh] flex flex-col overflow-hidden">
+        <div class="px-5 pt-5 pb-3 flex items-center justify-between flex-shrink-0">
+            <h3 id="car-modal-title" class="text-lg font-bold">차량</h3>
+            <button type="button" data-close="car-modal" class="p-2 -mr-2 hover:bg-gray-100 dark:hover:bg-dark-card rounded-lg transition-colors" aria-label="닫기">
+                <i data-lucide="x" class="w-5 h-5"></i>
+            </button>
+        </div>
+        <form id="car-form" novalidate class="flex flex-col min-h-0 flex-1">
+            <div class="px-5 pb-4 space-y-4 overflow-y-auto flex-1">
+                <div>
+                    <label for="cf-nickname" class="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5">별명 (필수)</label>
+                    <input type="text" id="cf-nickname" maxlength="30" autocomplete="off" placeholder="예: 아반떼" class="w-full px-4 py-3 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-base focus:ring-2 focus:ring-blue-500 outline-none">
+                    <p id="cf-err-nickname" data-err class="hidden text-xs text-red-500 mt-1"></p>
+                </div>
+                <div>
+                    <label for="cf-model" class="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5">차종</label>
+                    <input type="text" id="cf-model" maxlength="50" autocomplete="off" placeholder="예: 아반떼 CN7" class="w-full px-4 py-3 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-base focus:ring-2 focus:ring-blue-500 outline-none">
+                    <p id="cf-err-model" data-err class="hidden text-xs text-red-500 mt-1"></p>
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label for="cf-model_year" class="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5">연식</label>
+                        <input type="number" id="cf-model_year" inputmode="numeric" step="1" placeholder="2022" class="w-full px-4 py-3 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-base focus:ring-2 focus:ring-blue-500 outline-none">
+                        <p id="cf-err-model_year" data-err class="hidden text-xs text-red-500 mt-1"></p>
+                    </div>
+                    <div>
+                        <label for="cf-odometer_km" class="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5">주행거리(km)</label>
+                        <input type="number" id="cf-odometer_km" inputmode="numeric" step="1" min="0" placeholder="48200" class="w-full px-4 py-3 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-base focus:ring-2 focus:ring-blue-500 outline-none">
+                        <p id="cf-err-odometer_km" data-err class="hidden text-xs text-red-500 mt-1"></p>
+                    </div>
+                </div>
+                <div>
+                    <label for="cf-plate" class="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5">차량번호</label>
+                    <input type="text" id="cf-plate" maxlength="20" autocomplete="off" placeholder="예: 12가3456" class="w-full px-4 py-3 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-base focus:ring-2 focus:ring-blue-500 outline-none">
+                    <p id="cf-err-plate" data-err class="hidden text-xs text-red-500 mt-1"></p>
+                </div>
+                <p id="cf-error" data-err class="hidden text-sm text-red-500"></p>
+            </div>
+            <div class="flex-shrink-0 bg-gray-50 dark:bg-dark-card/50 px-5 py-4 flex justify-end gap-3">
+                <button type="button" data-close="car-modal" class="px-4 min-h-[44px] text-sm font-medium text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors">취소</button>
+                <button type="submit" id="cf-submit" class="px-5 min-h-[44px] bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-bold rounded-xl transition-colors">저장</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- 기록 추가/수정 -->
+<div id="record-modal" class="fixed inset-0 z-[110] hidden items-end sm:items-center justify-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="record-modal-title">
+    <div class="absolute inset-0 bg-black/60 backdrop-blur-sm"></div>
+    <div class="relative bg-white dark:bg-dark-sidebar w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl shadow-2xl border border-gray-200 dark:border-dark-border max-h-[92vh] flex flex-col overflow-hidden">
+        <div class="px-5 pt-5 pb-3 flex items-center justify-between flex-shrink-0">
+            <div class="min-w-0">
+                <h3 id="record-modal-title" class="text-lg font-bold">기록</h3>
+                <p id="record-modal-sub" class="text-xs text-gray-400 truncate"></p>
+            </div>
+            <button type="button" data-close="record-modal" class="p-2 -mr-2 hover:bg-gray-100 dark:hover:bg-dark-card rounded-lg transition-colors" aria-label="닫기">
+                <i data-lucide="x" class="w-5 h-5"></i>
+            </button>
+        </div>
+        <form id="record-form" novalidate class="flex flex-col min-h-0 flex-1">
+            <div class="px-5 pb-4 space-y-4 overflow-y-auto flex-1">
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label for="rf-date" class="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5">날짜</label>
+                        <input type="date" id="rf-date" class="w-full px-3 py-3 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-base focus:ring-2 focus:ring-blue-500 outline-none">
+                        <p id="rf-err-date" data-err class="hidden text-xs text-red-500 mt-1"></p>
+                    </div>
+                    <div>
+                        <label for="rf-category" class="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5">종류</label>
+                        <select id="rf-category" class="w-full px-3 py-3 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-base focus:ring-2 focus:ring-blue-500 outline-none"></select>
+                        <p id="rf-err-category" data-err class="hidden text-xs text-red-500 mt-1"></p>
+                    </div>
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label for="rf-odometer_km" class="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5">당시 주행거리(km)</label>
+                        <input type="number" id="rf-odometer_km" inputmode="numeric" step="1" min="0" class="w-full px-4 py-3 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-base focus:ring-2 focus:ring-blue-500 outline-none">
+                        <p id="rf-err-odometer_km" data-err class="hidden text-xs text-red-500 mt-1"></p>
+                    </div>
+                    <div>
+                        <label for="rf-cost_krw" class="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5">비용(원)</label>
+                        <input type="number" id="rf-cost_krw" inputmode="numeric" step="1" min="0" class="w-full px-4 py-3 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-base focus:ring-2 focus:ring-blue-500 outline-none">
+                        <p id="rf-err-cost_krw" data-err class="hidden text-xs text-red-500 mt-1"></p>
+                    </div>
+                </div>
+                <div>
+                    <label for="rf-place" class="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5">장소</label>
+                    <input type="text" id="rf-place" maxlength="50" autocomplete="off" placeholder="예: 블루핸즈 동탄점" class="w-full px-4 py-3 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-base focus:ring-2 focus:ring-blue-500 outline-none">
+                    <p id="rf-err-place" data-err class="hidden text-xs text-red-500 mt-1"></p>
+                </div>
+                <div>
+                    <label for="rf-memo" class="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5">메모</label>
+                    <textarea id="rf-memo" rows="3" maxlength="1000" class="w-full px-4 py-3 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-base focus:ring-2 focus:ring-blue-500 outline-none resize-y"></textarea>
+                    <p id="rf-err-memo" data-err class="hidden text-xs text-red-500 mt-1"></p>
+                </div>
+                <div id="rf-schedule-box" class="p-4 rounded-xl bg-gray-50 dark:bg-dark-card/50 border border-gray-100 dark:border-dark-border/50">
+                    <p class="text-xs font-bold text-gray-400 uppercase tracking-widest mb-1">다음 예정 (선택)</p>
+                    <p class="text-xs text-gray-500 dark:text-gray-400 mb-3">둘 중 먼저 오는 쪽을 기준으로 알려 드립니다. 비워 두면 예정 없이 기록만 남깁니다.</p>
+                    <div class="grid grid-cols-2 gap-3">
+                        <div>
+                            <label for="rf-next_interval_km" class="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5">주행거리 간격(km)</label>
+                            <input type="number" id="rf-next_interval_km" inputmode="numeric" step="1" min="1" placeholder="10000" class="w-full px-4 py-3 bg-white dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-xl text-base focus:ring-2 focus:ring-blue-500 outline-none">
+                            <p id="rf-err-next_interval_km" data-err class="hidden text-xs text-red-500 mt-1"></p>
+                        </div>
+                        <div>
+                            <label for="rf-next_interval_months" class="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5">개월 간격</label>
+                            <input type="number" id="rf-next_interval_months" inputmode="numeric" step="1" min="1" placeholder="12" class="w-full px-4 py-3 bg-white dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-xl text-base focus:ring-2 focus:ring-blue-500 outline-none">
+                            <p id="rf-err-next_interval_months" data-err class="hidden text-xs text-red-500 mt-1"></p>
+                        </div>
+                    </div>
+                    <p id="rf-prefill-hint" class="hidden text-[11px] text-gray-400 mt-2">같은 종류의 직전 기록 간격을 미리 채웠습니다. 필요하면 고치세요.</p>
+                </div>
+                <p id="rf-error" data-err class="hidden text-sm text-red-500"></p>
+            </div>
+            <div class="flex-shrink-0 bg-gray-50 dark:bg-dark-card/50 px-5 py-4 flex justify-end gap-3">
+                <button type="button" data-close="record-modal" class="px-4 min-h-[44px] text-sm font-medium text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors">취소</button>
+                <button type="submit" id="rf-submit" class="px-5 min-h-[44px] bg-green-600 hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-bold rounded-xl transition-colors">저장</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- 차량 삭제 (재인증) -->
+<div id="delcar-modal" class="fixed inset-0 z-[110] hidden items-end sm:items-center justify-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="delcar-title">
+    <div class="absolute inset-0 bg-black/60 backdrop-blur-sm"></div>
+    <div class="relative bg-white dark:bg-dark-sidebar w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl shadow-2xl border border-gray-200 dark:border-dark-border max-h-[92vh] flex flex-col overflow-hidden">
+        <div class="px-5 pt-5 pb-3 flex items-center justify-between flex-shrink-0">
+            <h3 id="delcar-title" class="text-lg font-bold text-red-600 dark:text-red-400">차량 삭제</h3>
+            <button type="button" data-close="delcar-modal" class="p-2 -mr-2 hover:bg-gray-100 dark:hover:bg-dark-card rounded-lg transition-colors" aria-label="닫기">
+                <i data-lucide="x" class="w-5 h-5"></i>
+            </button>
+        </div>
+        <form id="delcar-form" novalidate class="flex flex-col min-h-0 flex-1">
+            <div class="px-5 pb-4 space-y-4 overflow-y-auto flex-1">
+                <p id="delcar-message" class="text-sm text-gray-700 dark:text-gray-200 break-words"></p>
+                <div>
+                    <label for="delcar-password" class="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5">admin 비밀번호</label>
+                    <input type="password" id="delcar-password" autocomplete="current-password" class="w-full px-4 py-3 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-base focus:ring-2 focus:ring-red-500 outline-none">
+                    <p id="delcar-error" role="alert" class="hidden text-xs text-red-500 mt-1.5 break-words"></p>
+                </div>
+                <p class="text-[11px] text-gray-400">비밀번호 시도 횟수는 로그인 화면과 함께 계산됩니다. 여러 번 틀리면 로그인도 잠시 잠길 수 있습니다.</p>
+            </div>
+            <div class="flex-shrink-0 bg-gray-50 dark:bg-dark-card/50 px-5 py-4 flex justify-end gap-3">
+                <button type="button" data-close="delcar-modal" class="px-4 min-h-[44px] text-sm font-medium text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors">취소</button>
+                <button type="submit" id="delcar-submit" disabled class="px-5 min-h-[44px] bg-red-600 hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-bold rounded-xl transition-colors">휴지통으로 이동</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script>
+(function () {
+    'use strict';
+
+    // ============================================================
+    // 0. 상수 · 상태 · 작은 헬퍼 (DOM 은 createElement / textContent 로만 만든다)
+    // ============================================================
+    const API = '/api/cars';
+    const REC_API = '/api/car_records';
+
+    let data = null;            // 마지막 GET /api/cars 응답
+    let selectedCarId = null;
+    let recordFilter = '';
+    let lastFocus = null;
+
+    const $ = (id) => document.getElementById(id);
+
+    function h(tag, cls, text) {
+        const e = document.createElement(tag);
+        if (cls) e.className = cls;
+        if (text !== undefined && text !== null) e.textContent = text;
+        return e;
+    }
+
+    function icon(name, cls) {
+        const i = document.createElement('i');
+        i.setAttribute('data-lucide', name);
+        i.className = cls || 'w-4 h-4';
+        return i;
+    }
+
+    function clear(el) {
+        while (el.firstChild) el.removeChild(el.firstChild);
+    }
+
+    function show(el, on) {
+        el.classList.toggle('hidden', !on);
+    }
+
+    function fmtNum(n) { return Number(n).toLocaleString('ko-KR'); }
+    function fmtKm(n) { return (n === null || n === undefined) ? '-' : fmtNum(n) + 'km'; }
+    function fmtWon(n) { return (n === null || n === undefined) ? '-' : fmtNum(n) + '원'; }
+
+    // 'YYYY-MM-DD' -> 'M월 D일' (Date 객체를 쓰지 않아 시간대 어긋남이 없다)
+    function fmtMonthDay(s) {
+        const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s || '');
+        return m ? (Number(m[2]) + '월 ' + Number(m[3]) + '일') : (s || '');
+    }
+
+    // 두 'YYYY-MM-DD...' 문자열의 일수 차이(b - a). UTC 로만 계산해 시간대 영향이 없다.
+    function dayDiff(a, b) {
+        const pa = /^(\d{4})-(\d{2})-(\d{2})/.exec(a || '');
+        const pb = /^(\d{4})-(\d{2})-(\d{2})/.exec(b || '');
+        if (!pa || !pb) return null;
+        const ta = Date.UTC(Number(pa[1]), Number(pa[2]) - 1, Number(pa[3]));
+        const tb = Date.UTC(Number(pb[1]), Number(pb[2]) - 1, Number(pb[3]));
+        return Math.round((tb - ta) / 86400000);
+    }
+
+    function purgeText(purgeAt) {
+        const n = dayDiff(data && data.today, purgeAt);
+        if (n === null) return '';
+        if (n <= 0) return '오늘 영구 삭제 예정';
+        return n + '일 후 영구 삭제';
+    }
+
+    function catById(id) {
+        return (data && data.categories || []).find((c) => c.id === id);
+    }
+    function catLabel(id) {
+        const c = catById(id);
+        return c ? c.label : id; // 목록에 없는 id 는 그대로 보여 준다(오류 내지 않음)
+    }
+
+    function currentCar() {
+        return (data && data.cars || []).find((c) => c.id === selectedCarId) || null;
+    }
+
+    function storeSelected(id) {
+        try { localStorage.setItem('car.selected', id || ''); } catch (e) { /* 저장소를 못 쓰는 환경 */ }
+    }
+    function loadSelected() {
+        try { return localStorage.getItem('car.selected') || null; } catch (e) { return null; }
+    }
+
+    // ============================================================
+    // 1. 토스트
+    // ============================================================
+    function toast(message, opts) {
+        opts = opts || {};
+        const box = $('toast-box');
+        while (box.children.length >= 3) box.removeChild(box.firstChild);
+
+        const t = h('div', 'pointer-events-auto w-full max-w-md flex items-center gap-3 pl-4 pr-2 py-2 rounded-xl shadow-2xl text-sm text-white '
+            + (opts.error ? 'bg-red-600' : 'bg-gray-900 dark:bg-gray-700'));
+        t.appendChild(h('span', 'flex-1 min-w-0 break-words py-1.5', message));
+
+        let timer = null;
+        const remove = () => {
+            clearTimeout(timer);
+            if (t.parentNode) t.parentNode.removeChild(t);
+        };
+        if (opts.undo) {
+            const b = h('button', 'flex-shrink-0 px-3 min-h-[40px] text-sm font-bold text-blue-300 hover:text-blue-200 rounded-lg', '되돌리기');
+            b.type = 'button';
+            b.addEventListener('click', () => { remove(); opts.undo(); });
+            t.appendChild(b);
+        }
+        const x = h('button', 'flex-shrink-0 w-10 h-10 flex items-center justify-center text-white/70 hover:text-white rounded-lg', '✕');
+        x.type = 'button';
+        x.setAttribute('aria-label', '닫기');
+        x.addEventListener('click', remove);
+        t.appendChild(x);
+
+        box.appendChild(t);
+        timer = setTimeout(remove, opts.ms || (opts.undo ? 7000 : 4000));
+    }
+
+    // ============================================================
+    // 2. API
+    // ============================================================
+    // 401 이면 butlerFetch 가 로그인 화면으로 보내고 Promise 가 끝나지 않는다(세션 만료).
+    async function api(method, url, body) {
+        const opts = { method: method, headers: {} };
+        if (body !== undefined) {
+            opts.headers['Content-Type'] = 'application/json';
+            opts.body = JSON.stringify(body);
+        }
+        let res;
+        try {
+            res = await butlerFetch(url, opts);
+        } catch (e) {
+            return { ok: false, status: 0, body: { reason: 'network' }, res: null };
+        }
+        let b = {};
+        try { b = await res.json(); } catch (e) { b = {}; }
+        return { ok: res.ok && b.status === 'success', status: res.status, body: b, res: res };
+    }
+
+    const DETAIL_TEXT = {
+        required: '필수 항목입니다.',
+        type: '입력 형식이 올바르지 않습니다.',
+        range: '허용 범위를 벗어났습니다.',
+        too_long: '너무 깁니다.',
+        invalid_chars: '사용할 수 없는 문자가 들어 있습니다.',
+        invalid_date: '존재하지 않는 날짜입니다.',
+        future_date: '미래 날짜는 입력할 수 없습니다.',
+        unknown_category: '알 수 없는 종류입니다.',
+        requires_odometer: '주행거리 간격을 쓰려면 당시 주행거리가 필요합니다.',
+        not_schedulable: '이 종류는 다음 예정을 설정할 수 없습니다.'
+    };
+
+    const REASON_TEXT = {
+        network: '서버에 연결할 수 없습니다. 잠시 뒤 다시 시도하세요.',
+        unauthorized: '로그인이 만료되었습니다. 다시 로그인하세요.',
+        invalid_body: '요청 형식이 올바르지 않습니다.',
+        too_large: '입력한 내용이 너무 큽니다.',
+        not_found: '항목을 찾을 수 없습니다. 이미 영구 삭제되었을 수 있습니다.',
+        deleted: '휴지통에 있는 항목은 수정할 수 없습니다. 먼저 복원하세요.',
+        car_deleted: '차량이 휴지통에 있습니다. 차량을 먼저 복원하세요.',
+        already_deleted: '이미 휴지통에 있는 항목입니다.',
+        not_deleted: '휴지통에 없는 항목입니다. 이미 복원되었을 수 있습니다.',
+        too_many: '저장할 수 있는 개수 한도를 넘었습니다.',
+        save_failed: '서버가 저장하지 못했습니다. 잠시 뒤 다시 시도하세요.',
+        store_corrupt: '차량 데이터 파일이 손상되어 저장할 수 없습니다. 운영 가이드의 복구 절차(cars.bak.json)를 확인하세요.',
+        invalid_password: '비밀번호가 틀렸습니다.',
+        too_many_attempts: '시도가 너무 많습니다. 잠시 뒤 다시 시도하세요.'
+    };
+
+    function reasonText(r) {
+        const b = r.body || {};
+        if (b.reason === 'invalid_field') {
+            return (b.field ? '[' + b.field + '] ' : '') + (DETAIL_TEXT[b.detail] || '입력값이 올바르지 않습니다.');
+        }
+        if (r.status === 0) return REASON_TEXT.network;
+        return REASON_TEXT[b.reason] || ('요청을 처리하지 못했습니다. (' + (b.reason || ('HTTP ' + r.status)) + ')');
+    }
+
+    function showBanner(message) {
+        $('car-error-message').textContent = message;
+        show($('car-error-banner'), true);
+        if (window.lucide) lucide.createIcons();
+    }
+    function hideBanner() { show($('car-error-banner'), false); }
+
+    async function load() {
+        const r = await api('GET', API);
+        $('car-loading').classList.add('hidden');
+        if (!r.ok) {
+            showBanner(reasonText(r));
+            return false;
+        }
+        hideBanner();
+        data = r.body;
+        render();
+        return true;
+    }
+
+    // ============================================================
+    // 3. 렌더링
+    // ============================================================
+    function render() {
+        const cars = data.cars || [];
+        if (!cars.some((c) => c.id === selectedCarId)) {
+            const saved = loadSelected();
+            selectedCarId = cars.some((c) => c.id === saved) ? saved : (cars.length ? cars[0].id : null);
+        }
+        show($('car-empty'), cars.length === 0);
+        show($('car-main'), cars.length > 0);
+
+        const car = currentCar();
+        if (car) {
+            renderTabs(cars);
+            renderSummary(car);
+            renderSchedules(car);
+            renderRecords(car);
+        }
+        renderTrash();
+        if (window.lucide) lucide.createIcons();
+    }
+
+    function selectCar(id) {
+        selectedCarId = id;
+        recordFilter = '';
+        storeSelected(id);
+        render();
+    }
+
+    // ---- 차량 탭 ----
+    function renderTabs(cars) {
+        const tabs = $('car-tabs');
+        clear(tabs);
+        const many = cars.length >= 2;
+        show(tabs, many);
+        show($('car-tabs-spacer'), !many);
+        if (!many) return;
+        cars.forEach((c) => {
+            const active = c.id === selectedCarId;
+            const b = h('button', 'flex-shrink-0 px-4 min-h-[44px] rounded-xl text-sm font-bold whitespace-nowrap transition-colors '
+                + (active ? 'bg-blue-600 text-white' : 'bg-gray-100 dark:bg-dark-card text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-dark-border'), c.nickname);
+            b.type = 'button';
+            b.setAttribute('role', 'tab');
+            b.setAttribute('aria-selected', active ? 'true' : 'false');
+            b.addEventListener('click', () => selectCar(c.id));
+            tabs.appendChild(b);
+        });
+    }
+
+    // ---- 차량 요약 카드 ----
+    function renderSummary(car) {
+        const box = $('car-summary');
+        clear(box);
+
+        const head = h('div', 'flex items-start justify-between gap-3');
+        const titleWrap = h('div', 'min-w-0');
+        titleWrap.appendChild(h('h3', 'text-xl font-extrabold break-words', car.nickname));
+        const sub = [car.model, car.model_year ? (car.model_year + '년식') : ''].filter(Boolean).join(' · ');
+        if (sub) titleWrap.appendChild(h('p', 'text-sm text-gray-500 dark:text-gray-400 break-words mt-0.5', sub));
+        if (car.plate) {
+            titleWrap.appendChild(h('span', 'inline-block mt-2 px-2.5 py-1 rounded-lg bg-gray-100 dark:bg-dark-card text-xs font-bold tracking-wider break-all', car.plate));
+        }
+        head.appendChild(titleWrap);
+
+        const acts = h('div', 'flex-shrink-0 flex gap-1');
+        const editBtn = h('button', 'w-11 h-11 flex items-center justify-center text-gray-400 hover:text-blue-500 hover:bg-gray-100 dark:hover:bg-dark-card rounded-xl transition-colors');
+        editBtn.type = 'button';
+        editBtn.setAttribute('aria-label', '차량 편집');
+        editBtn.title = '차량 편집';
+        editBtn.appendChild(icon('pencil', 'w-4 h-4'));
+        editBtn.addEventListener('click', () => openCarForm(car));
+        const delBtn = h('button', 'w-11 h-11 flex items-center justify-center text-gray-400 hover:text-red-500 hover:bg-gray-100 dark:hover:bg-dark-card rounded-xl transition-colors');
+        delBtn.type = 'button';
+        delBtn.setAttribute('aria-label', '차량 삭제');
+        delBtn.title = '차량 삭제';
+        delBtn.appendChild(icon('trash-2', 'w-4 h-4'));
+        delBtn.addEventListener('click', () => openDeleteCar(car));
+        acts.appendChild(editBtn);
+        acts.appendChild(delBtn);
+        head.appendChild(acts);
+        box.appendChild(head);
+
+        // 현재 주행거리
+        const odo = h('div', 'mt-4 pt-4 border-t border-gray-100 dark:border-dark-border/50');
+        odo.appendChild(h('p', 'text-xs font-bold text-gray-400 uppercase tracking-widest mb-1', '현재 주행거리'));
+        const odoLine = h('p', 'flex flex-wrap items-baseline gap-x-2');
+        odoLine.appendChild(h('span', 'text-2xl font-extrabold', fmtKm(car.odometer_km)));
+        if (car.odometer_km !== null && car.odometer_km !== undefined && car.odometer_updated_at) {
+            odoLine.appendChild(h('span', 'text-xs text-gray-400', '(' + fmtMonthDay(car.odometer_updated_at) + ' 기준)'));
+        }
+        odo.appendChild(odoLine);
+        if (car.odometer_km === null || car.odometer_km === undefined) {
+            odo.appendChild(h('p', 'text-xs text-gray-500 dark:text-gray-400 mt-1', '주행거리를 입력하면 주행거리 기준 예정을 계산할 수 있습니다.'));
+        } else if (car.odometer_stale) {
+            odo.appendChild(h('p', 'text-xs text-gray-500 dark:text-gray-400 mt-1', '주행거리를 갱신하세요. 오래 갱신하지 않으면 주행거리 기준 예정이 실제와 어긋날 수 있습니다.'));
+        }
+
+        const form = h('form', 'mt-3 flex gap-2');
+        form.noValidate = true;
+        const lab = h('label', 'sr-only', '주행거리 갱신');
+        lab.setAttribute('for', 'odo-input');
+        const inp = h('input', 'flex-1 min-w-0 px-4 min-h-[44px] bg-gray-100 dark:bg-dark-card border-none rounded-xl text-base focus:ring-2 focus:ring-blue-500 outline-none');
+        inp.type = 'number';
+        inp.id = 'odo-input';
+        inp.inputMode = 'numeric';
+        inp.step = '1';
+        inp.min = '0';
+        inp.placeholder = '새 주행거리(km)';
+        if (car.odometer_km !== null && car.odometer_km !== undefined) inp.value = car.odometer_km;
+        const saveBtn = h('button', 'flex-shrink-0 px-4 min-h-[44px] bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm font-bold rounded-xl transition-colors', '주행거리 갱신');
+        saveBtn.type = 'submit';
+        form.appendChild(lab);
+        form.appendChild(inp);
+        form.appendChild(saveBtn);
+        form.addEventListener('submit', (e) => {
+            e.preventDefault();
+            saveMileage(car, inp, saveBtn);
+        });
+        odo.appendChild(form);
+        box.appendChild(odo);
+    }
+
+    async function saveMileage(car, input, btn) {
+        const raw = input.value.trim();
+        if (raw === '') { toast('새 주행거리를 입력하세요.', { error: true }); return; }
+        const n = Number(raw);
+        if (!Number.isInteger(n) || n < 0 || n > 2000000) {
+            toast('주행거리는 0 ~ 2,000,000 사이의 정수로 입력하세요.', { error: true });
+            return;
+        }
+        btn.disabled = true;
+        const r = await api('PUT', API + '/' + encodeURIComponent(car.id), { odometer_km: n });
+        btn.disabled = false;
+        if (!r.ok) { toast(reasonText(r), { error: true }); return; }
+        toast('주행거리를 ' + fmtKm(n) + '로 갱신했습니다.');
+        await load();
+    }
+
+    // ---- 다가오는 예정 ----
+    const STATUS_ORDER = { overdue: 0, upcoming: 1, ok: 2, unknown: 3 };
+    const STATUS_LABEL = { overdue: '기한 경과', upcoming: '임박', ok: '여유', unknown: '주행거리 필요' };
+    const STATUS_CLASS = {
+        overdue: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300',
+        upcoming: 'bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-300',
+        ok: 'bg-gray-200 text-gray-600 dark:bg-gray-700 dark:text-gray-300',
+        unknown: 'bg-sky-100 text-sky-700 dark:bg-sky-900/30 dark:text-sky-300'
+    };
+
+    function dayText(n) {
+        if (n === null || n === undefined) return '';
+        if (n > 0) return n + '일 남음';
+        if (n === 0) return '오늘';
+        return (-n) + '일 지남';
+    }
+    function kmText(n) {
+        if (n === null || n === undefined) return '';
+        if (n > 0) return fmtKm(n) + ' 남음';
+        if (n === 0) return '도달';
+        return fmtKm(-n) + ' 초과';
+    }
+
+    function renderSchedules(car) {
+        const list = $('schedule-list');
+        clear(list);
+        const items = (car.records || []).filter((r) => r.schedule && r.schedule.active);
+        items.sort((a, b) => {
+            const sa = STATUS_ORDER[a.schedule.status], sb = STATUS_ORDER[b.schedule.status];
+            const oa = sa === undefined ? 9 : sa, ob = sb === undefined ? 9 : sb;
+            if (oa !== ob) return oa - ob;
+            const da = a.schedule.remaining_days, db = b.schedule.remaining_days;
+            const xa = (da === null || da === undefined) ? Infinity : da;
+            const xb = (db === null || db === undefined) ? Infinity : db;
+            return xa - xb;
+        });
+
+        if (items.length === 0) {
+            list.appendChild(h('p', 'text-sm text-gray-400 py-2', '예정된 항목이 없습니다. 기록을 추가할 때 "다음 예정" 간격을 넣으면 여기에 표시됩니다.'));
+            return;
+        }
+
+        items.forEach((rec) => {
+            const s = rec.schedule;
+            const row = h('div', 'p-4 rounded-xl border border-gray-100 dark:border-dark-border/60 bg-gray-50/60 dark:bg-dark-card/30');
+
+            const top = h('div', 'flex items-center gap-2 flex-wrap');
+            top.appendChild(h('span', 'px-2 py-0.5 rounded-full text-[11px] font-bold ' + (STATUS_CLASS[s.status] || STATUS_CLASS.ok), STATUS_LABEL[s.status] || s.status));
+            top.appendChild(h('span', 'font-bold break-words min-w-0', catLabel(rec.category)));
+            row.appendChild(top);
+
+            const lines = h('div', 'mt-2 space-y-0.5 text-sm text-gray-600 dark:text-gray-300');
+            if (s.due_date) {
+                lines.appendChild(h('p', null, '예정일 ' + s.due_date + (s.remaining_days !== null && s.remaining_days !== undefined ? ' (' + dayText(s.remaining_days) + ')' : '')));
+            }
+            if (s.due_km !== null && s.due_km !== undefined) {
+                const extra = (s.remaining_km === null || s.remaining_km === undefined)
+                    ? ' (차량 주행거리를 입력하면 계산됩니다)' : ' (' + kmText(s.remaining_km) + ')';
+                lines.appendChild(h('p', null, '예정 주행거리 ' + fmtKm(s.due_km) + extra));
+            }
+            lines.appendChild(h('p', 'text-xs text-gray-400', '기준 기록: ' + rec.date));
+            row.appendChild(lines);
+
+            const doneBtn = h('button', 'mt-3 inline-flex items-center gap-1.5 px-4 min-h-[44px] bg-white dark:bg-dark-card border border-gray-200 dark:border-dark-border hover:bg-gray-100 dark:hover:bg-dark-border text-sm font-bold rounded-xl transition-colors');
+            doneBtn.type = 'button';
+            doneBtn.title = '이 예정을 끝냅니다. 기록은 남고 알림만 멈춥니다.';
+            doneBtn.appendChild(icon('check', 'w-4 h-4'));
+            doneBtn.appendChild(document.createTextNode('예정 끝내기'));
+            doneBtn.addEventListener('click', () => setScheduleClosed(rec.id, true, doneBtn));
+            row.appendChild(doneBtn);
+
+            list.appendChild(row);
+        });
+    }
+
+    async function setScheduleClosed(recordId, closed, btn) {
+        if (btn) btn.disabled = true;
+        const r = await api('PUT', REC_API + '/' + encodeURIComponent(recordId), { schedule_closed: closed });
+        if (btn) btn.disabled = false;
+        if (!r.ok) { toast(reasonText(r), { error: true }); return; }
+        await load();
+        if (closed) {
+            toast('예정을 끝냈습니다. 알림이 멈춥니다.', { undo: () => setScheduleClosed(recordId, false, null) });
+        } else {
+            toast('예정을 다시 켰습니다.');
+        }
+    }
+
+    // ---- 관리 기록 ----
+    function buildFilterOptions(car) {
+        const sel = $('record-filter');
+        clear(sel);
+        const used = new Set((car.records || []).map((r) => r.category));
+        const opts = [];
+        (data.categories || []).forEach((c) => {
+            if (!c.hidden || used.has(c.id)) opts.push({ id: c.id, label: c.label });
+        });
+        used.forEach((id) => { if (!catById(id)) opts.push({ id: id, label: id }); });
+
+        const all = h('option', null, '전체 종류');
+        all.value = '';
+        sel.appendChild(all);
+        opts.forEach((o) => {
+            const op = h('option', null, o.label);
+            op.value = o.id;
+            sel.appendChild(op);
+        });
+        if (recordFilter && !opts.some((o) => o.id === recordFilter)) recordFilter = '';
+        sel.value = recordFilter;
+    }
+
+    function renderRecords(car) {
+        buildFilterOptions(car);
+        const list = $('record-list');
+        clear(list);
+        const all = car.records || [];
+        const recs = recordFilter ? all.filter((r) => r.category === recordFilter) : all;
+        $('record-count').textContent = '(' + recs.length + '건)';
+
+        if (recs.length === 0) {
+            list.appendChild(h('p', 'text-sm text-gray-400 py-6 text-center', all.length === 0 ? '아직 기록이 없습니다. "기록 추가"로 첫 기록을 남겨 보세요.' : '이 종류의 기록이 없습니다.'));
+            return;
+        }
+        recs.forEach((rec) => list.appendChild(recordCard(rec, car)));
+    }
+
+    function recordCard(rec, car) {
+        const card = h('div', 'p-4 rounded-xl border border-gray-100 dark:border-dark-border/60');
+
+        const top = h('div', 'flex items-start justify-between gap-2');
+        const left = h('div', 'min-w-0 flex-1');
+        const titleRow = h('div', 'flex items-center gap-2 flex-wrap');
+        titleRow.appendChild(h('span', 'font-bold', rec.date));
+        titleRow.appendChild(h('span', 'px-2 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300 break-all', catLabel(rec.category)));
+        if (rec.schedule && !rec.schedule.active) {
+            titleRow.appendChild(h('span', 'px-2 py-0.5 rounded-full text-[11px] font-medium bg-gray-100 text-gray-500 dark:bg-gray-700 dark:text-gray-400', '예정 종료됨'));
+        }
+        left.appendChild(titleRow);
+
+        const facts = [];
+        if (rec.odometer_km !== null && rec.odometer_km !== undefined) facts.push(fmtKm(rec.odometer_km));
+        if (rec.cost_krw !== null && rec.cost_krw !== undefined) facts.push(fmtWon(rec.cost_krw));
+        if (rec.place) facts.push(rec.place);
+        if (facts.length) left.appendChild(h('p', 'mt-1.5 text-sm text-gray-600 dark:text-gray-300 break-words', facts.join(' · ')));
+
+        const iv = [];
+        if (rec.next_interval_km !== null && rec.next_interval_km !== undefined) iv.push(fmtKm(rec.next_interval_km));
+        if (rec.next_interval_months !== null && rec.next_interval_months !== undefined) iv.push(rec.next_interval_months + '개월');
+        if (iv.length) left.appendChild(h('p', 'mt-1 text-xs text-gray-400', '다음 예정 간격 ' + iv.join(' / ')));
+
+        top.appendChild(left);
+
+        const acts = h('div', 'flex-shrink-0 flex');
+        const editBtn = h('button', 'w-11 h-11 flex items-center justify-center text-gray-400 hover:text-blue-500 hover:bg-gray-100 dark:hover:bg-dark-card rounded-xl transition-colors');
+        editBtn.type = 'button';
+        editBtn.title = '수정';
+        editBtn.setAttribute('aria-label', '기록 수정');
+        editBtn.appendChild(icon('pencil', 'w-4 h-4'));
+        editBtn.addEventListener('click', () => openRecordForm(car, rec));
+        const delBtn = h('button', 'w-11 h-11 flex items-center justify-center text-gray-400 hover:text-red-500 hover:bg-gray-100 dark:hover:bg-dark-card rounded-xl transition-colors');
+        delBtn.type = 'button';
+        delBtn.title = '삭제';
+        delBtn.setAttribute('aria-label', '기록 삭제');
+        delBtn.appendChild(icon('trash-2', 'w-4 h-4'));
+        delBtn.addEventListener('click', () => deleteRecord(rec, delBtn));
+        acts.appendChild(editBtn);
+        acts.appendChild(delBtn);
+        top.appendChild(acts);
+        card.appendChild(top);
+
+        if (rec.memo) {
+            const det = h('details', 'mt-2 group/memo');
+            const first = rec.memo.split('\n')[0];
+            const sum = h('summary', 'cursor-pointer text-xs text-gray-500 dark:text-gray-400 truncate min-h-[32px] flex items-center', '메모 · ' + first);
+            det.appendChild(sum);
+            det.appendChild(h('p', 'mt-1 text-sm text-gray-700 dark:text-gray-200 whitespace-pre-wrap break-words', rec.memo));
+            card.appendChild(det);
+        }
+
+        if (rec.schedule && rec.schedule.inactive_reason === 'closed') {
+            const reopen = h('button', 'mt-2 text-xs font-bold text-blue-600 dark:text-blue-400 hover:underline min-h-[32px]', '예정 다시 켜기');
+            reopen.type = 'button';
+            reopen.addEventListener('click', () => setScheduleClosed(rec.id, false, reopen));
+            card.appendChild(reopen);
+        }
+        return card;
+    }
+
+    async function deleteRecord(rec, btn) {
+        btn.disabled = true;
+        const r = await api('DELETE', REC_API + '/' + encodeURIComponent(rec.id));
+        btn.disabled = false;
+        if (!r.ok) {
+            toast(reasonText(r), { error: true });
+            if (r.body && (r.body.reason === 'already_deleted' || r.body.reason === 'not_found')) await load();
+            return;
+        }
+        await load();
+        toast('기록을 휴지통으로 옮겼습니다.', { undo: () => restoreRecord(rec.id) });
+    }
+
+    async function restoreRecord(id, btn) {
+        if (btn) btn.disabled = true;
+        const r = await api('POST', REC_API + '/' + encodeURIComponent(id) + '/restore');
+        if (btn) btn.disabled = false;
+        if (!r.ok) {
+            toast(reasonText(r), { error: true });
+            if (r.body && (r.body.reason === 'not_deleted' || r.body.reason === 'not_found')) await load();
+            return;
+        }
+        await load();
+        toast('기록을 복원했습니다.');
+    }
+
+    async function restoreCar(id, btn) {
+        if (btn) btn.disabled = true;
+        const r = await api('POST', API + '/' + encodeURIComponent(id) + '/restore');
+        if (btn) btn.disabled = false;
+        if (!r.ok) {
+            toast(reasonText(r), { error: true });
+            if (r.body && (r.body.reason === 'not_deleted' || r.body.reason === 'not_found')) await load();
+            return;
+        }
+        selectedCarId = id;
+        storeSelected(id);
+        await load();
+        toast('차량을 복원했습니다.');
+    }
+
+    // ---- 휴지통 ----
+    function renderTrash() {
+        const trash = data.trash || { cars: [], records: [] };
+        const cars = trash.cars || [];
+        const recs = trash.records || [];
+        const total = cars.length + recs.length;
+        show($('trash-panel'), total > 0);
+        $('trash-title').textContent = '휴지통 (' + total + ')';
+        const body = $('trash-body');
+        clear(body);
+        if (total === 0) return;
+
+        const group = (title, items, build) => {
+            if (!items.length) return;
+            const sec = h('div', 'space-y-2');
+            sec.appendChild(h('h4', 'text-xs font-bold text-gray-400 uppercase tracking-widest', title));
+            items.forEach((it) => sec.appendChild(build(it)));
+            body.appendChild(sec);
+        };
+
+        group('삭제한 차량', cars, (c) => {
+            const row = h('div', 'flex items-center gap-3 p-3 rounded-xl bg-gray-50 dark:bg-dark-card/40');
+            const info = h('div', 'flex-1 min-w-0');
+            info.appendChild(h('p', 'font-bold break-words', c.nickname));
+            info.appendChild(h('p', 'text-xs text-gray-500 dark:text-gray-400', '관리 기록 ' + (c.record_count || 0) + '건 · ' + purgeText(c.purge_at)));
+            row.appendChild(info);
+            const b = h('button', 'flex-shrink-0 px-4 min-h-[44px] text-sm font-bold bg-white dark:bg-dark-card border border-gray-200 dark:border-dark-border hover:bg-gray-100 dark:hover:bg-dark-border rounded-xl transition-colors', '복원');
+            b.type = 'button';
+            b.addEventListener('click', () => restoreCar(c.id, b));
+            row.appendChild(b);
+            return row;
+        });
+
+        group('삭제한 기록', recs, (r) => {
+            const row = h('div', 'flex items-center gap-3 p-3 rounded-xl bg-gray-50 dark:bg-dark-card/40');
+            const info = h('div', 'flex-1 min-w-0');
+            const facts = [r.car_nickname, r.date, catLabel(r.category)];
+            if (r.cost_krw !== null && r.cost_krw !== undefined) facts.push(fmtWon(r.cost_krw));
+            info.appendChild(h('p', 'font-medium text-sm break-words', facts.filter(Boolean).join(' · ')));
+            info.appendChild(h('p', 'text-xs text-gray-500 dark:text-gray-400', purgeText(r.purge_at)));
+            row.appendChild(info);
+            const b = h('button', 'flex-shrink-0 px-4 min-h-[44px] text-sm font-bold bg-white dark:bg-dark-card border border-gray-200 dark:border-dark-border hover:bg-gray-100 dark:hover:bg-dark-border rounded-xl transition-colors', '복원');
+            b.type = 'button';
+            b.addEventListener('click', () => restoreRecord(r.id, b));
+            row.appendChild(b);
+            return row;
+        });
+    }
+
+    // ============================================================
+    // 4. 모달 공통
+    // ============================================================
+    const MODAL_ORDER = ['delcar-modal', 'record-modal', 'car-modal'];
+
+    function showDialog(id, focusId) {
+        lastFocus = document.activeElement;
+        const m = $(id);
+        m.classList.remove('hidden');
+        m.classList.add('flex');
+        if (window.lucide) lucide.createIcons();
+        if (focusId) setTimeout(() => { const f = $(focusId); if (f) f.focus(); }, 50);
+    }
+
+    function hideDialog(id) {
+        const m = $(id);
+        m.classList.add('hidden');
+        m.classList.remove('flex');
+        if (id === 'delcar-modal') stopLockTimer();
+        if (lastFocus && typeof lastFocus.focus === 'function' && document.contains(lastFocus)) {
+            try { lastFocus.focus(); } catch (e) { /* 무시 */ }
+        }
+    }
+
+    function clearErrors(root) {
+        root.querySelectorAll('[data-err]').forEach((e) => { e.textContent = ''; e.classList.add('hidden'); });
+    }
+
+    function setErr(id, msg) {
+        const e = $(id);
+        if (!e) return false;
+        e.textContent = msg;
+        e.classList.remove('hidden');
+        return true;
+    }
+
+    // 서버가 알려 준 field 옆에 메시지를 표시한다. 대응하는 입력칸이 없으면 폼 일반 오류 줄에 표시.
+    function showServerError(prefix, r) {
+        const b = r.body || {};
+        if (b.reason === 'invalid_field' && b.field && $(prefix + '-err-' + b.field)) {
+            setErr(prefix + '-err-' + b.field, DETAIL_TEXT[b.detail] || '입력값이 올바르지 않습니다.');
+            const inp = $(prefix + '-' + b.field);
+            if (inp) inp.focus();
+            return;
+        }
+        setErr(prefix + '-error', reasonText(r));
+    }
+
+    document.querySelectorAll('[data-close]').forEach((btn) => {
+        btn.addEventListener('click', () => hideDialog(btn.getAttribute('data-close')));
+    });
+    document.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape') return;
+        for (const id of MODAL_ORDER) {
+            if (!$(id).classList.contains('hidden')) { hideDialog(id); break; }
+        }
+    });
+
+    // 숫자칸 읽기: 빈칸 -> null, 정수 아님/범위 밖 -> 오류 기록
+    function readInt(prefix, field, min, max, errors) {
+        const raw = $(prefix + '-' + field).value.trim();
+        if (raw === '') return null;
+        const n = Number(raw);
+        if (!Number.isInteger(n)) { errors[field] = '정수로 입력하세요.'; return null; }
+        if (n < min || n > max) { errors[field] = fmtNum(min) + ' ~ ' + fmtNum(max) + ' 사이로 입력하세요.'; return null; }
+        return n;
+    }
+
+    function applyClientErrors(prefix, errors) {
+        let first = null;
+        Object.keys(errors).forEach((f) => {
+            setErr(prefix + '-err-' + f, errors[f]);
+            if (!first) first = f;
+        });
+        if (first && $(prefix + '-' + first)) $(prefix + '-' + first).focus();
+        return first !== null;
+    }
+
+    // ============================================================
+    // 5. 차량 추가/수정 폼
+    // ============================================================
+    let carEditing = null; // 수정 중인 차량 id (추가면 null)
+    let carBusy = false;
+
+    function openCarForm(car) {
+        carEditing = car ? car.id : null;
+        clearErrors($('car-form'));
+        $('car-modal-title').textContent = car ? '차량 편집' : '차량 추가';
+        $('cf-nickname').value = car ? car.nickname : '';
+        $('cf-model').value = car ? (car.model || '') : '';
+        $('cf-model_year').value = (car && car.model_year !== null && car.model_year !== undefined) ? car.model_year : '';
+        $('cf-plate').value = car ? (car.plate || '') : '';
+        $('cf-odometer_km').value = (car && car.odometer_km !== null && car.odometer_km !== undefined) ? car.odometer_km : '';
+        $('cf-submit').disabled = false;
+        showDialog('car-modal', 'cf-nickname');
+    }
+
+    $('car-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (carBusy) return;
+        clearErrors($('car-form'));
+
+        const errors = {};
+        const nickname = $('cf-nickname').value.trim();
+        if (!nickname) errors.nickname = '별명을 입력하세요.';
+        const maxYear = new Date().getFullYear() + 1;
+        const payload = {
+            nickname: nickname,
+            model: $('cf-model').value.trim(),
+            model_year: readInt('cf', 'model_year', 1950, maxYear, errors),
+            plate: $('cf-plate').value.trim(),
+            odometer_km: readInt('cf', 'odometer_km', 0, 2000000, errors)
+        };
+        if (applyClientErrors('cf', errors)) return;
+
+        carBusy = true;
+        $('cf-submit').disabled = true;
+        const r = carEditing
+            ? await api('PUT', API + '/' + encodeURIComponent(carEditing), payload)
+            : await api('POST', API, payload);
+        carBusy = false;
+        $('cf-submit').disabled = false;
+
+        if (!r.ok) { showServerError('cf', r); return; }
+        const saved = r.body.car;
+        hideDialog('car-modal');
+        if (saved && saved.id) { selectedCarId = saved.id; recordFilter = ''; storeSelected(saved.id); }
+        await load();
+        toast(carEditing ? '차량 정보를 저장했습니다.' : '차량을 등록했습니다.');
+    });
+
+    // ============================================================
+    // 6. 기록 추가/수정 폼
+    // ============================================================
+    let recordEditing = null; // 수정 중인 기록 id
+    let recordCar = null;
+    let recordBusy = false;
+    let intervalTouched = false;
+
+    function fillCategorySelect(selected) {
+        const sel = $('rf-category');
+        clear(sel);
+        let found = false;
+        (data.categories || []).forEach((c) => {
+            if (c.hidden && c.id !== selected) return; // hidden 은 새로 쓸 수 없다(기존 기록 유지만 허용)
+            const o = h('option', null, c.label);
+            o.value = c.id;
+            sel.appendChild(o);
+            if (c.id === selected) found = true;
+        });
+        if (selected && !found) { // 목록에 없는 id: 그대로 보여 준다
+            const o = h('option', null, selected);
+            o.value = selected;
+            sel.appendChild(o);
+        }
+        if (selected) sel.value = selected;
+    }
+
+    function onRecordCategoryChange() {
+        const cat = catById($('rf-category').value);
+        const schedulable = !cat || cat.schedulable !== false;
+        show($('rf-schedule-box'), schedulable);
+        if (!schedulable || recordEditing || intervalTouched || !recordCar) return;
+        // 같은 차의 같은 종류 직전 기록의 간격을 기본값으로 채운다(records 는 날짜 내림차순)
+        const prev = (recordCar.records || []).find((r) => r.category === $('rf-category').value
+            && ((r.next_interval_km !== null && r.next_interval_km !== undefined)
+                || (r.next_interval_months !== null && r.next_interval_months !== undefined)));
+        $('rf-next_interval_km').value = (prev && prev.next_interval_km !== null && prev.next_interval_km !== undefined) ? prev.next_interval_km : '';
+        $('rf-next_interval_months').value = (prev && prev.next_interval_months !== null && prev.next_interval_months !== undefined) ? prev.next_interval_months : '';
+        show($('rf-prefill-hint'), !!prev);
+    }
+
+    function openRecordForm(car, rec) {
+        recordCar = car;
+        recordEditing = rec ? rec.id : null;
+        intervalTouched = !!rec;
+        clearErrors($('record-form'));
+        show($('rf-prefill-hint'), false);
+
+        $('record-modal-title').textContent = rec ? '기록 수정' : '기록 추가';
+        $('record-modal-sub').textContent = car.nickname;
+
+        $('rf-date').max = data.today;
+        $('rf-date').value = rec ? rec.date : data.today;
+        fillCategorySelect(rec ? rec.category : null);
+
+        const num = (v) => (v === null || v === undefined) ? '' : v;
+        $('rf-odometer_km').value = rec ? num(rec.odometer_km) : '';
+        $('rf-cost_krw').value = rec ? num(rec.cost_krw) : '';
+        $('rf-place').value = rec ? (rec.place || '') : '';
+        $('rf-memo').value = rec ? (rec.memo || '') : '';
+        $('rf-next_interval_km').value = rec ? num(rec.next_interval_km) : '';
+        $('rf-next_interval_months').value = rec ? num(rec.next_interval_months) : '';
+
+        onRecordCategoryChange();
+        $('rf-submit').disabled = false;
+        showDialog('record-modal', 'rf-date');
+    }
+
+    $('rf-category').addEventListener('change', onRecordCategoryChange);
+    ['rf-next_interval_km', 'rf-next_interval_months'].forEach((id) => {
+        $(id).addEventListener('input', () => { intervalTouched = true; show($('rf-prefill-hint'), false); });
+    });
+
+    $('record-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (recordBusy || !recordCar) return;
+        clearErrors($('record-form'));
+
+        const errors = {};
+        const payload = {};
+        payload.date = $('rf-date').value;
+        if (!payload.date) errors.date = '날짜를 입력하세요.';
+        payload.category = $('rf-category').value;
+        if (!payload.category) errors.category = '종류를 선택하세요.';
+        payload.odometer_km = readInt('rf', 'odometer_km', 0, 2000000, errors);
+        payload.cost_krw = readInt('rf', 'cost_krw', 0, 100000000, errors);
+        payload.place = $('rf-place').value.trim();
+        payload.memo = $('rf-memo').value;
+
+        const cat = catById(payload.category);
+        const schedulable = !cat || cat.schedulable !== false;
+        if (schedulable) {
+            payload.next_interval_km = readInt('rf', 'next_interval_km', 1, 200000, errors);
+            payload.next_interval_months = readInt('rf', 'next_interval_months', 1, 120, errors);
+            if (payload.next_interval_km !== null && payload.odometer_km === null && !errors.next_interval_km) {
+                errors.next_interval_km = DETAIL_TEXT.requires_odometer;
+            }
+        } else if (recordEditing) {
+            payload.next_interval_km = null;
+            payload.next_interval_months = null;
+        }
+        if (applyClientErrors('rf', errors)) return;
+
+        recordBusy = true;
+        $('rf-submit').disabled = true;
+        const r = recordEditing
+            ? await api('PUT', REC_API + '/' + encodeURIComponent(recordEditing), payload)
+            : await api('POST', API + '/' + encodeURIComponent(recordCar.id) + '/records', payload);
+        recordBusy = false;
+        $('rf-submit').disabled = false;
+
+        if (!r.ok) {
+            showServerError('rf', r);
+            return;
+        }
+        const wasEditing = !!recordEditing;
+        hideDialog('record-modal');
+        await load();
+        toast(wasEditing ? '기록을 수정했습니다.' : '기록을 추가했습니다.');
+        if (r.body.odometer_updated && r.body.car) {
+            toast('현재 주행거리를 ' + fmtKm(r.body.car.odometer_km) + '로 갱신했습니다.');
+        }
+    });
+
+    // ============================================================
+    // 7. 차량 삭제 모달 (재인증: 403 틀림 / 429 시도 제한 / 401 세션 만료)
+    // ============================================================
+    let delCar = null;
+    let delBusy = false;
+    let lockedUntil = 0;
+    let lockTimer = null;
+
+    function delSubmitState() {
+        const hasPw = $('delcar-password').value.length > 0;
+        $('delcar-submit').disabled = !hasPw || delBusy || Date.now() < lockedUntil;
+    }
+
+    function stopLockTimer() {
+        clearInterval(lockTimer);
+        lockTimer = null;
+        lockedUntil = 0;
+    }
+
+    function openDeleteCar(car) {
+        delCar = car;
+        delBusy = false;
+        stopLockTimer();
+        const trashDays = (data.settings && data.settings.trash_days) || 30;
+        const n = (car.records || []).length;
+        $('delcar-message').textContent = '「' + car.nickname + '」과 관리 기록 ' + n + '건을 휴지통으로 옮깁니다. '
+            + trashDays + '일 안에는 복원할 수 있고, 그 뒤에는 영구 삭제됩니다. 계속하려면 비밀번호를 입력하세요.';
+        $('delcar-password').value = '';
+        setErr('delcar-error', '');
+        show($('delcar-error'), false);
+        delSubmitState();
+        showDialog('delcar-modal', 'delcar-password');
+    }
+
+    function startLock(seconds) {
+        const secs = seconds > 0 ? seconds : 60;
+        lockedUntil = Date.now() + secs * 1000;
+        const tick = () => {
+            const remain = Math.ceil((lockedUntil - Date.now()) / 1000);
+            if (remain <= 0) {
+                stopLockTimer();
+                show($('delcar-error'), false);
+                $('delcar-error').textContent = '';
+                delSubmitState();
+                return;
+            }
+            setErr('delcar-error', '시도가 너무 많습니다. ' + remain + '초 후 다시 시도하세요. (로그인 시도 제한과 같이 적용됩니다)');
+            delSubmitState();
+        };
+        clearInterval(lockTimer);
+        tick();
+        lockTimer = setInterval(tick, 1000);
+    }
+
+    $('delcar-password').addEventListener('input', delSubmitState);
+
+    $('delcar-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (delBusy || !delCar || Date.now() < lockedUntil) return;
+        const input = $('delcar-password');
+        if (!input.value) return;
+
+        const car = delCar;
+        delBusy = true;
+        const password = input.value;
+        input.value = ''; // 요청과 동시에 입력칸을 비운다(값은 이 지역 변수에만 잠깐 있음)
+        show($('delcar-error'), false);
+        delSubmitState();
+
+        const r = await api('POST', API + '/' + encodeURIComponent(car.id) + '/delete', { password: password });
+        delBusy = false;
+
+        if (r.ok) {
+            hideDialog('delcar-modal');
+            delCar = null;
+            await load();
+            toast('차량을 휴지통으로 옮겼습니다.', { undo: () => restoreCar(car.id) });
+            return;
+        }
+        // 401(세션 만료)은 butlerFetch 가 로그인 화면으로 이동시킨다. 여기서는 그 밖의 경우만 처리한다.
+        const reason = r.body && r.body.reason;
+        if (r.status === 429 || reason === 'too_many_attempts') {
+            let ra = parseInt(r.body && r.body.retry_after, 10);
+            if (!(ra > 0) && r.res) ra = parseInt(r.res.headers.get('Retry-After'), 10);
+            startLock(ra);
+        } else if (r.status === 403 || reason === 'invalid_password') {
+            setErr('delcar-error', '비밀번호가 틀렸습니다.');
+            delSubmitState();
+            input.focus();
+        } else if (reason === 'not_found' || reason === 'already_deleted') {
+            hideDialog('delcar-modal');
+            toast(reasonText(r), { error: true });
+            await load();
+        } else {
+            setErr('delcar-error', reasonText(r));
+            delSubmitState();
+        }
+    });
+
+    // ============================================================
+    // 8. 버튼 연결 · 시작
+    // ============================================================
+    $('btn-add-car').addEventListener('click', () => openCarForm(null));
+    $('btn-empty-add-car').addEventListener('click', () => openCarForm(null));
+    $('btn-add-record').addEventListener('click', () => {
+        const car = currentCar();
+        if (car) openRecordForm(car, null);
+    });
+    $('record-filter').addEventListener('change', () => {
+        recordFilter = $('record-filter').value;
+        const car = currentCar();
+        if (car) { renderRecords(car); if (window.lucide) lucide.createIcons(); }
+    });
+    $('car-retry-btn').addEventListener('click', () => {
+        $('car-loading').classList.remove('hidden');
+        load();
+    });
+
+    load();
+})();
+</script>
+{% endblock %}

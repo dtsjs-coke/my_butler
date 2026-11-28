@@ -62,6 +62,27 @@ source venv/bin/activate
 
 ---
 
+## 4-1. 내 차 관리(`/car`) 운영 메모
+
+설계: `docs/car_manager_design.md`, 결정 기록: `docs/adr/0013-car-manager-trash-reauth-alerts.md`
+
+- **선택 환경변수** `CAR_CHANNEL_ID`: 디스코드 '자동차점검' 알림 채널 ID. **없으면 코드 기본값(1575546490452058163)을 쓰므로 `.env` 를 고치지 않아도 됩니다.** `0` 이면 알림이 꺼지고(다른 채널로 대체하지 않음), 바꾼 뒤에는 `pm2 restart butler`.
+- **데이터 파일 3개** (모두 `data/`, 코드가 없으면 자동 생성, git·sync 에서 제외됨):
+  - `cars.json` — 차량·관리 기록·휴지통(`deleted_at`). 차량번호가 들어 있는 개인정보입니다.
+  - `cars.bak.json` — 직전 저장 1세대 백업(저장할 때마다 덮어씀).
+  - `car_alert_state.json` — 알림 중복 방지 상태. 지워도 예정마다 최대 1번 다시 알림이 갈 뿐입니다.
+- **실제 차량 정보는 S9 에서 입력**합니다. `data/cars.json` 은 `sync_s9.py` 제외 목록에 있어 PC 에서 입력한 테스트 데이터는 S9 에 전달되지도, S9 파일을 덮어쓰지도 않습니다.
+- **휴지통**: 삭제한 차량·기록은 30일 동안 복원할 수 있고 그 뒤 자동으로 영구 삭제됩니다(백업 없음, 남는 것은 `cars.bak.json` 직전 1세대뿐).
+- **`cars.json` 손상 시 복구**: 화면·API 가 `503 store_corrupt` 를 내고 PM2 로그에 `data/cars.json 손상 — cars.bak.json 확인` 이 남습니다. 코드는 손상된 파일을 **절대 덮어쓰지 않습니다.** 복구 절차:
+  1. `pm2 stop butler` (쓰기 중단)
+  2. `cp data/cars.json data/cars.corrupt-$(date +%Y%m%d)` (원본 보존)
+  3. `python -c "import json;json.load(open('data/cars.bak.json',encoding='utf-8'))"` 로 `.bak` 이 정상인지 확인
+  4. `cp data/cars.bak.json data/cars.json` → `pm2 start butler`
+- **알림 확인**: 09~21시 정각 근처에 임박·기한 경과 예정이 있으면 채널에 임베드가 옵니다. 안 오면 `pm2 logs butler --lines 100` 에서 `[Car]` 로 시작하는 줄을 보세요(`채널을 찾을 수 없음` 이면 봇의 채널 권한·ID 확인).
+- **삭제 비밀번호 잠김**: 차량 삭제 모달에서 5번 틀리면 로그인 화면도 같은 IP 에서 15분 잠깁니다(시도 제한 공유). 급하면 `pm2 restart butler`.
+
+---
+
 ## 5. 긴급 대응 명령어 요약
 
 | 상황 | 명령어 |

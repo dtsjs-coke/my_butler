@@ -22,6 +22,8 @@ VWAP_CHANNEL_ID = _env_int_safe("VWAP_CHANNEL_ID", 0)
 # 아래 두 값은 환경변수가 우선이고, 없거나 형식이 잘못되면 기존 기본값을 쓴다(S9 .env 미설정 시 알림·관리자 판정 유지용).
 CLI_CHANNEL_ID = _env_int_safe("CLI_CHANNEL_ID", 1504087135827918898)
 DISCORD_ADMIN_USER_ID = _env_int_safe("DISCORD_ADMIN_USER_ID", 1451625941427159124)
+# 자동차 점검 알림 채널(디스코드 '자동차점검'). 0 이면 알림 끔. 채널 ID 는 비밀값이 아니라 기본값을 코드에 둔다.
+CAR_CHANNEL_ID = _env_int_safe("CAR_CHANNEL_ID", 1575546490452058163)
 NOTI_CHANNEL_ID = CHAT_CHANNEL_ID
 
 AVAILABLE_MODELS = [

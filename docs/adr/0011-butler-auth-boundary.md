@@ -263,3 +263,11 @@ D3 표의 "비공개 페이지" 와 "대시보드 API" 행 중 아래를 대체�
 - 기각: "실패 기록이 없는 키 우선" — 위조·분산 키는 모두 실패 기록이 없는 새 키이므로 공격자도 똑같이 우대받는다. 신뢰 키 영구 보관(파일) — R13 과 같은 이유(디스크 쓰기, 손상 처리)로 기각.
 - 남는 한계: 처음 보는 IP(새 기기, 재시작 직후, IP 변경)에서는 여전히 m3 의 지연이 있다. 이때는 m3 의 우회 경로(`ssh -L` 직접 접속, `pm2 restart butler`)를 쓴다.
 - 코드: `api/login_throttle.py`(`TRUSTED_TTL`, `TRUSTED_MAX`, `_trusted`), 테스트: `scripts/test_login_priority_and_mode.py` L1~L4.
+
+### 정정 메모 P6 (2026-11-27, 내 차 관리 탭 추가 — 본문·P1~P5 는 수정하지 않음)
+
+- 추가: `/car` 페이지와 `/api/cars*`·`/api/car_records*` 는 **전부 비공개**(admin 세션 필요, D3 의 "앞으로 추가되는 페이지의 기본값 = 비공개" 그대로). 페이지는 `page_login_required`, API 는 `vwap_api.admin_required` 이며 **API 토큰(`X-Butler-Token`)으로는 접근할 수 없다**. 차량번호가 개인정보이기 때문이다(주류의 "조회 공개"를 따르지 않음).
+- 비밀번호 판정을 받는 경로가 `/vwap/login` 외에 하나 늘었다: 차량 삭제 재확인 `POST /api/cars/<id>/delete`. 이 경로는 `/vwap/login` 과 **같은 `api.vwap_api.login_throttle` 인스턴스**를 같은 키(`Cf-Connecting-IP`)·같은 예외 규칙으로 쓴다(`api/reauth.py`). 그래서 D9 의 한도(키별 10분 5회 → 15분 잠금, 전역 상한)는 "비밀번호 판정을 받는 모든 경로의 합"에 걸린다. 삭제 모달에서 5번 틀리면 로그인 화면도 15분 잠긴다. 틀리면 `403 invalid_password`(401 아님), 잠기면 `429 too_many_attempts` + `retry_after`.
+- `vwap_login()` 은 수정하지 않았다(두 경로가 같은 흐름을 따로 갖지만 테스트 T-A7 이 예산 공유를 확인한다).
+- 상세: [ADR-0013](0013-car-manager-trash-reauth-alerts.md), 테스트: `scripts/test_car_api.py` T-A1~A10.
+
