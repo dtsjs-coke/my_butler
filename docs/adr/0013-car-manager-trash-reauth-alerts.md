@@ -1,13 +1,13 @@
 # ADR-0013: 내 차 관리 — 소프트 삭제 휴지통(30일), 차량 삭제 재인증은 로그인 시도 제한 공유, 알림은 프로세스 내부 루프
 
 - **날짜**: 2026-11-27
-- **상태**: Accepted (2026-11-27 백엔드 구현·테스트 완료. 화면(`car.html`)은 ui-dev 작업 중). 관련 커밋은 커밋 후 아래에 적는다.
+- **상태**: Accepted (2026-11-27 구현·QA 완료, 2026-11-28 커밋·S9 배포)
 - **대상**: `my_butler` 웹 대시보드 "내 차" 탭(`/car`)과 디스코드 '자동차점검' 채널 알림
 - **관련 파일**: `core/car_manager.py`, `core/car_alerts.py`, `api/car_api.py`, `api/reauth.py`, `api/flask_app.py`, `config/constants.py`, `butler_pro.py`, `api/templates/car.html`, `api/templates/base.html`, `data/cars.json`, `data/car_alert_state.json`, `dev_pjt/sync_manager/sync_s9.py`
 - **상세 설계**: [car_manager_design.md](../car_manager_design.md)
 - **관련 ADR**: [ADR-0011](0011-butler-auth-boundary.md) (인증 경계 — D1 admin 세션 재사용, D9 로그인 시도 제한), [ADR-0004](0004-liquor-purchase-tracker.md) (flat JSON + 원자적 쓰기 선례)
 - **번호 메모**: 0012 는 ADR-0007~0011 에 "VWAP 4단계(전략 재연구) ADR" 용으로 예약돼 있어 이 ADR 은 0013 을 쓴다.
-- **관련 커밋**: (미커밋 — 백엔드 구현 완료, 커밋 대기)
+- **관련 커밋**: `8a1fc87`
 
 ---
 
