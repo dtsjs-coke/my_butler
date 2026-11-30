@@ -1,12 +1,12 @@
 # ADR-0014: 내 차 예약(미래 일정)은 별도 `plans` 배열, 완료 처리는 새 기록 생성 + 링크, 주행거리 기준값은 별도 필드
 
 - **날짜**: 2026-12-01
-- **상태**: Accepted (백엔드 구현 완료 2026-12-01 — `core/car_manager.py`·`core/car_alerts.py`·`api/car_api.py`; 화면 `car.html` 과 커밋·배포는 대기)
+- **상태**: Accepted (2026-12-01 구현·QA 완료, 커밋·S9 배포)
 - **대상**: `my_butler` 웹 대시보드 "내 차" 탭(`/car`)과 디스코드 '자동차점검' 채널 알림
 - **관련 파일**: `core/car_manager.py`, `core/car_alerts.py`, `api/car_api.py`, `api/templates/car.html`, `data/cars.json`, `data/car_alert_state.json`
 - **상세 설계**: [car_manager_design.md 10장](../car_manager_design.md)
 - **관련 ADR**: [ADR-0013](0013-car-manager-trash-reauth-alerts.md) (휴지통·알림 방식 — 이 ADR 이 그대로 재사용하고 확장함)
-- **관련 커밋**: (미커밋 — 오케스트레이터/사용자가 커밋한 뒤 해시를 기입)
+- **관련 커밋**: `f296ba6`
 
 ---
 
