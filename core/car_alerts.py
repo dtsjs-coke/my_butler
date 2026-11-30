@@ -28,7 +28,9 @@ OVERDUE_REMIND_DAYS = 7    # 기한 경과가 계속되면 7일마다 1번 다�
 
 EMBED_MAX_FIELDS = 25
 EMBED_SAFE_CHARS = 5000    # Discord 한도 6,000자에 여유를 둔다
-_LEVEL = {"upcoming": 1, "overdue": 2}
+# 예약(미래 일정)은 7일 이내(또는 목표 500km 이내) → 전날 → 당일 → 지남 순으로 단계마다 1번씩 알린다(설계 10-6-2).
+# 기록 예정은 upcoming/overdue 만 내므로 1 < 4 의 순서가 그대로라 기존 동작이 같다. 상태 파일에는 레벨 '이름'을 저장한다.
+_LEVEL = {"upcoming": 1, "d1": 2, "today": 3, "overdue": 4}
 
 _channel_missing_logged = False
 
@@ -79,7 +81,7 @@ def save_alert_state(state):
 # ---------------------------------------------------------------------------
 
 def select_alerts(items, state, today):
-    """보낼 항목만 고른다(순수 함수). items 는 status 가 upcoming/overdue 인 것, today 는 date."""
+    """보낼 항목만 고른다(순수 함수). items 는 status 가 _LEVEL 에 있는 것(예약은 d1/today 포함), today 는 date."""
     sent = state.get("sent", {})
     out = []
     for it in items:
@@ -105,7 +107,7 @@ def select_alerts(items, state, today):
 
 
 def prune_state(state, active_keys):
-    """이번 회차의 활성 예정에 없는 키(기록 삭제·예정 완료·대체됨·예정 변경)를 지운다."""
+    """이번 회차의 활성 예정·예약에 없는 키(기록 삭제·예정 완료·대체됨·예정/예약 변경·예약 완료·삭제)를 지운다."""
     return {"version": 1, "sent": {k: v for k, v in state.get("sent", {}).items() if k in active_keys}}
 
 
@@ -124,7 +126,8 @@ def _item_lines(it):
         else:
             detail = f"현재 {cur:,}km, {-rem:,}km 초과"
         lines.append(f"예정 {it['due_km']:,}km ({detail})")
-    if it.get("odometer_stale"):
+    # 예약은 목표 km 가 있을 때만 주행거리 기준일 안내가 의미 있다(날짜만 있는 예약에는 군더더기)
+    if it.get("odometer_stale") and (it.get("kind") != "plan" or it["due_km"] is not None):
         lines.append(f"※ 주행거리 기록 기준일 {it.get('odometer_updated_at') or '미상'} — 갱신하면 정확해집니다")
     return lines
 
@@ -159,8 +162,23 @@ def build_alert_messages(items):
     return out
 
 
+_PLAN_MARK = {"upcoming": "📅 [예약 임박]", "d1": "📅 [예약 내일]", "today": "📅 [예약 오늘]", "overdue": "🔴 [예약 지남]"}
+_PLAN_DONE_HINT = "완료했다면 대시보드에서 '완료' 처리하세요"
+
+
 def _field_for(it):
-    mark = "🔴 [기한 경과]" if it["status"] == "overdue" else "🟡 [임박]"
+    """임베드 필드 (제목, 본문). 예약(kind == 'plan')과 기록 예정은 제목만 다르다. 장소·메모·비용·차량번호는 넣지 않는다."""
+    if it.get("kind") != "plan":
+        return _field_for_record(it)
+    lines = _item_lines(it)
+    if it["status"] == "overdue":
+        lines.append(_PLAN_DONE_HINT)
+    name = f"{_PLAN_MARK.get(it['status'], '📅 [예약]')} {it['nickname']} · {it['label']}"[:250]
+    return name, "\n".join(lines)[:1000] or "-"
+
+
+def _field_for_record(it):
+    mark ="🔴 [기한 경과]" if it["status"] == "overdue" else "🟡 [임박]"
     name = f"{mark} {it['nickname']} · {it['label']}"[:250]
     value = "\n".join(_item_lines(it))[:1000] or "-"
     return name, value
@@ -186,10 +204,11 @@ async def _cycle(client, now):
     if not (SEND_HOUR_START <= now.hour < SEND_HOUR_END):
         return
 
-    # 3) 활성 예정 수집
+    # 3) 활성 예정(기록 기반 주기) + 예약(미래 일정) 수집
     today = now.date()
     try:
         schedules = await asyncio.to_thread(car_manager.collect_active_schedules, today)
+        schedules = schedules + await asyncio.to_thread(car_manager.collect_active_plans, today)
     except CarStoreCorrupt:
         _log("data/cars.json 손상 — cars.bak.json 확인. 이번 회차를 건너뜁니다")
         return  # 손상으로 목록을 못 읽은 회차에는 상태를 정리하지 않는다

@@ -1,9 +1,9 @@
 """
 내 차 관리(/car) Flask Blueprint — 라우트만 두고 로직은 core.car_manager 에 위임한다.
 
-설계 문서: docs/car_manager_design.md 4장   관련 ADR: ADR-0013, ADR-0011
+설계 문서: docs/car_manager_design.md 4장·10-8장(예약)   관련 ADR: ADR-0013, ADR-0011, ADR-0014
 
-- 페이지 /car 는 page_login_required, 모든 /api/cars*·/api/car_records* 는 vwap_api.admin_required(세션 전용).
+- 페이지 /car 는 page_login_required, 모든 /api/cars*·/api/car_records*·/api/car_plans* 는 vwap_api.admin_required(세션 전용).
   API 토큰(X-Butler-Token)으로는 접근할 수 없다.
 - 본문은 Content-Type: application/json 의 JSON 객체만 받는다(16KB 상한).
 - 차량 삭제는 비밀번호 재확인(api.reauth)이 차량 조회보다 먼저다.
@@ -217,3 +217,73 @@ def api_record_restore(record_id):
     if not _valid_id(record_id):
         return _not_found()
     return _run(lambda: {"record": car_manager.restore_record(record_id, _now())})
+
+
+# --- 예약(미래 일정) — 설계 10-8, ADR-0014 ------------------------------------------
+# 인증·본문 규칙(JSON 객체만, 16KB)·id 형식 검사·응답 규약은 기록 라우트와 같다.
+# restore / DELETE / reopen 은 본문을 읽지 않는다(되돌릴 수 있는 동작 + SameSite=Lax).
+
+@car_bp.route("/api/cars/<car_id>/plans", methods=["POST"])
+@admin_required
+def api_plan_add(car_id):
+    if not _valid_id(car_id):
+        return _not_found()
+    data, err = _body_or_error()
+    if err:
+        return err
+    return _run(lambda: {"plan": car_manager.add_plan(car_id, data, _now())})
+
+
+@car_bp.route("/api/car_plans/<plan_id>", methods=["PUT"])
+@admin_required
+def api_plan_update(plan_id):
+    if not _valid_id(plan_id):
+        return _not_found()
+    data, err = _body_or_error()
+    if err:
+        return err
+    return _run(lambda: {"plan": car_manager.update_plan(plan_id, data, _now())})
+
+
+@car_bp.route("/api/car_plans/<plan_id>", methods=["DELETE"])
+@admin_required
+def api_plan_delete(plan_id):
+    if not _valid_id(plan_id):
+        return _not_found()
+    return _run(lambda: car_manager.delete_plan(plan_id, _now()))
+
+
+@car_bp.route("/api/car_plans/<plan_id>/restore", methods=["POST"])
+@admin_required
+def api_plan_restore(plan_id):
+    if not _valid_id(plan_id):
+        return _not_found()
+    return _run(lambda: {"plan": car_manager.restore_plan(plan_id, _now())})
+
+
+@car_bp.route("/api/car_plans/<plan_id>/complete", methods=["POST"])
+@admin_required
+def api_plan_complete(plan_id):
+    """완료 처리 = 새 기록 생성. 본문은 기록 추가와 같은 형태(키가 없으면 기본값). 본문 자체는 JSON 객체여야 한다({} 가능)."""
+    if not _valid_id(plan_id):
+        return _not_found()
+    data, err = _body_or_error()
+    if err:
+        return err
+
+    def op():
+        record, plan, car, updated = car_manager.complete_plan(plan_id, data, _now())
+        return {"record": record, "plan": plan, "car": car, "odometer_updated": updated}
+    return _run(op)
+
+
+@car_bp.route("/api/car_plans/<plan_id>/reopen", methods=["POST"])
+@admin_required
+def api_plan_reopen(plan_id):
+    if not _valid_id(plan_id):
+        return _not_found()
+
+    def op():
+        plan, trashed = car_manager.reopen_plan(plan_id, _now())
+        return {"plan": plan, "trashed_record_id": trashed}
+    return _run(op)

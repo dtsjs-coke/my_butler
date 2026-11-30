@@ -1,5 +1,6 @@
 """
-내 차 관리(/car) 라우트·인증·재인증 시도 제한·알림 루프 검증 — 설계 문서 7-3 의 T-A1~A10, T-N1~N7, T-S1, T-Z.
+내 차 관리(/car) 라우트·인증·재인증 시도 제한·알림 루프 검증 — 설계 문서 7-3 의 T-A1~A10, T-N1~N7, T-S1, T-Z
++ 2차 확장(예약, 설계 10-10): T-PA1~PA3, T-PN1~PN3.
 Flask test_client 와 가짜 Discord 객체만 쓰고, 네트워크·실제 Discord·Toss 호출은 모두 막는다(마지막에 0건이어야 통과).
 
 운영 data/ 는 건드리지 않는다: 차량 저장소·알림 상태·VWAP 설정을 임시 폴더로 바꾸고, 시작·끝의 data/ 해시를 비교한다.
@@ -212,13 +213,19 @@ def is_429(r, retry=None):
 CAR_KEYS = {"id", "nickname", "model", "model_year", "plate", "odometer_km", "odometer_updated_at", "odometer_stale",
             "created_at", "updated_at"}
 REC_KEYS = {"id", "car_id", "date", "category", "odometer_km", "cost_krw", "place", "memo", "next_interval_km",
-            "next_interval_months", "schedule_closed_at", "created_at", "updated_at", "schedule"}
-SCHED_KEYS = {"due_date", "due_km", "remaining_days", "remaining_km", "status", "active", "inactive_reason"}
+            "next_interval_months", "base_odometer_km", "from_plan_id", "schedule_closed_at", "created_at", "updated_at",
+            "schedule"}
+SCHED_KEYS = {"due_date", "due_km", "due_km_basis", "remaining_days", "remaining_km", "status", "active", "inactive_reason"}
 TRASH_REC_KEYS = {"id", "car_id", "car_nickname", "date", "category", "odometer_km", "cost_krw", "place", "memo",
-                  "next_interval_km", "next_interval_months", "schedule_closed_at", "created_at", "updated_at",
-                  "deleted_at", "purge_at"}
+                  "next_interval_km", "next_interval_months", "base_odometer_km", "from_plan_id", "schedule_closed_at",
+                  "created_at", "updated_at", "deleted_at", "purge_at"}
 TRASH_CAR_KEYS = {"id", "nickname", "model", "model_year", "plate", "odometer_km", "odometer_updated_at", "created_at",
-                  "updated_at", "deleted_at", "purge_at", "record_count"}
+                  "updated_at", "deleted_at", "purge_at", "record_count", "plan_count"}
+# 예약(2차, 설계 10-8)
+PLAN_KEYS = {"id", "car_id", "date", "category", "target_odometer_km", "expected_cost_krw", "place", "memo", "completed_at",
+             "completed_record_id", "created_at", "updated_at", "remaining_days", "remaining_km", "status"}
+TRASH_PLAN_KEYS = {"id", "car_id", "car_nickname", "date", "category", "target_odometer_km", "expected_cost_krw", "place",
+                   "memo", "completed_at", "completed_record_id", "created_at", "updated_at", "deleted_at", "purge_at"}
 
 ID0 = "0" * 12
 ALL_ROUTES = [  # (method, path, json)
@@ -231,6 +238,13 @@ ALL_ROUTES = [  # (method, path, json)
     ("PUT", f"/api/car_records/{ID0}", {"memo": "x"}),
     ("DELETE", f"/api/car_records/{ID0}", None),
     ("POST", f"/api/car_records/{ID0}/restore", {}),
+    # 예약 6개 (설계 10-8)
+    ("POST", f"/api/cars/{ID0}/plans", {"date": "2026-12-15", "category": "etc"}),
+    ("PUT", f"/api/car_plans/{ID0}", {"memo": "x"}),
+    ("DELETE", f"/api/car_plans/{ID0}", None),
+    ("POST", f"/api/car_plans/{ID0}/restore", {}),
+    ("POST", f"/api/car_plans/{ID0}/complete", {}),
+    ("POST", f"/api/car_plans/{ID0}/reopen", {}),
 ]
 
 
@@ -257,7 +271,8 @@ def test_a1_unauth():
     for m, p, j in ALL_ROUTES:
         r = c.open(p, method=m, json=j)
         codes.append((r.status_code, jbody(r).get("reason")))
-    check("모든 /api/cars*·/api/car_records* → 401 unauthorized", set(codes) == {(401, "unauthorized")}, codes)
+    check(f"T-PA1 모든 /api/cars*·/api/car_records*·/api/car_plans* ({len(ALL_ROUTES)}개, 예약 6개 포함) → 401 unauthorized",
+          set(codes) == {(401, "unauthorized")} and len(ALL_ROUTES) == 15, codes)
     codes = [c.open(p, method=m, json=j, headers={"X-Butler-Token": TEST_TOKEN}).status_code for m, p, j in ALL_ROUTES]
     check("X-Butler-Token 만 있어도 전부 401 (API 토큰 접근 불가)", set(codes) == {401}, codes)
     r = c.get("/car", headers={"X-Butler-Token": TEST_TOKEN})
@@ -282,9 +297,9 @@ def test_a2_roundtrip():
     b = jbody(r)
     check("POST records → 200, record/car/odometer_updated 키", r.status_code == 200 and set(b) == {"status", "record", "car", "odometer_updated"}
           and set(rec) == REC_KEYS and set(rec["schedule"]) == SCHED_KEYS and set(b["car"]) == CAR_KEYS, (r.status_code, set(b)))
-    check("record.schedule 값(설계 4-2 예시)", rec["schedule"] == {"due_date": "2027-11-20", "due_km": 58200, "remaining_days": 358,
-                                                                   "remaining_km": 10000, "status": "ok", "active": True,
-                                                                   "inactive_reason": None}, rec["schedule"])
+    check("record.schedule 값(설계 4-2 예시 + due_km_basis)", rec["schedule"] == {
+        "due_date": "2027-11-20", "due_km": 58200, "due_km_basis": "record", "remaining_days": 358,
+        "remaining_km": 10000, "status": "ok", "active": True, "inactive_reason": None}, rec["schedule"])
     check("odometer_updated False(같은 값)", b["odometer_updated"] is False)
     r2, rec2 = mk_rec(c, cid, category="wash", date="2026-11-25", odometer_km=48900)
     check("주행거리가 더 큰 기록 → odometer_updated True, car.odometer_km 갱신", jbody(r2)["odometer_updated"] is True
@@ -292,9 +307,10 @@ def test_a2_roundtrip():
 
     r = c.get("/api/cars")
     b = jbody(r)
-    check("GET /api/cars → 200, 최상위 키", r.status_code == 200 and set(b) == {"status", "categories", "settings", "today", "cars", "trash"}, set(b))
+    check("GET /api/cars → 200, 최상위 키(+plan_date_max)", r.status_code == 200
+          and set(b) == {"status", "categories", "settings", "today", "plan_date_max", "cars", "trash"}, set(b))
     check("categories 7개·키", len(b["categories"]) == 7 and set(b["categories"][0]) == {"id", "label", "supersede", "schedulable", "hidden"})
-    check("cars[0] 키 = 차량 키 + records, 기록 키 집합", set(b["cars"][0]) == CAR_KEYS | {"records"}
+    check("cars[0] 키 = 차량 키 + records + plans, 기록 키 집합", set(b["cars"][0]) == CAR_KEYS | {"records", "plans"}
           and all(set(x) == REC_KEYS for x in b["cars"][0]["records"]))
 
     r = c.put(f"/api/cars/{cid}", json={"odometer_km": 49100, "plate": ""})
@@ -396,7 +412,11 @@ def test_a4_ids():
         for m, p, j in (("PUT", f"/api/cars/{b}", {"nickname": "x"}), ("POST", f"/api/cars/{b}/delete", {"password": "x"}),
                         ("POST", f"/api/cars/{b}/restore", {}), ("POST", f"/api/cars/{b}/records", {"date": "2026-11-20", "category": "etc"}),
                         ("PUT", f"/api/car_records/{b}", {"memo": "x"}), ("DELETE", f"/api/car_records/{b}", None),
-                        ("POST", f"/api/car_records/{b}/restore", {})):
+                        ("POST", f"/api/car_records/{b}/restore", {}),
+                        ("POST", f"/api/cars/{b}/plans", {"date": "2026-12-15", "category": "etc"}),
+                        ("PUT", f"/api/car_plans/{b}", {"memo": "x"}), ("DELETE", f"/api/car_plans/{b}", None),
+                        ("POST", f"/api/car_plans/{b}/restore", {}), ("POST", f"/api/car_plans/{b}/complete", {}),
+                        ("POST", f"/api/car_plans/{b}/reopen", {})):
             codes.append(c.open(p, method=m, json=j).status_code)
     check(f"잘못된 id → 전부 404 ({len(codes)}건)", set(codes) == {404}, sorted(set(codes)))
     new_throttle()
@@ -544,10 +564,16 @@ def test_a9_corrupt():
         "restore record": c.post(f"/api/car_records/{rec['id']}/restore"),
         "restore car": c.post(f"/api/cars/{cid}/restore"),
         "delete car": c.post(f"/api/cars/{cid}/delete", json={"password": PW}),
+        "POST plans": c.post(f"/api/cars/{cid}/plans", json={"date": "2026-12-15", "category": "etc"}),
+        "PUT plan": c.put(f"/api/car_plans/{ID0}", json={"memo": "m"}),
+        "DELETE plan": c.delete(f"/api/car_plans/{ID0}"),
+        "restore plan": c.post(f"/api/car_plans/{ID0}/restore"),
+        "complete plan": c.post(f"/api/car_plans/{ID0}/complete", json={}),
+        "reopen plan": c.post(f"/api/car_plans/{ID0}/reopen"),
     }
     bad = {k: (r.status_code, jbody(r).get("reason")) for k, r in results.items()
            if not (r.status_code == 503 and jbody(r) == {"status": "failed", "reason": "store_corrupt"})}
-    check("GET/POST/PUT/DELETE/restore/차량 삭제 전부 503 store_corrupt", not bad, bad)
+    check("GET/POST/PUT/DELETE/restore/차량 삭제/예약 6개 전부 503 store_corrupt", not bad, bad)
     check("깨진 파일은 한 바이트도 바뀌지 않음, .bak/.tmp 생성 없음", raw_bytes() == before
           and not os.path.exists(cm.CARS_FILE + ".tmp"))
 
@@ -808,6 +834,306 @@ def test_n6_n7():
           and not [n for n in os.listdir(CAR_DIR) if n.endswith(".tmp")])
 
 
+# ----------------------------------------------------------------------------------------------------
+# 2차 확장: 예약(미래 일정) API (T-PA1~PA3) / 예약 알림 (T-PN1~PN3) — 설계 10-8, 10-6, 10-10
+# ----------------------------------------------------------------------------------------------------
+def test_pa2_pa3_plans():
+    print("\nT-PA2/PA3. 예약 CRUD·완료·완료 취소 왕복, 응답 키 집합, 본문·id 규칙, GET /api/cars 추가분")
+    reset_store()
+    set_admin_password(PW)
+    c = admin()
+    cid = mk_car(c, odometer_km=1000)["id"]
+    r = c.post(f"/api/cars/{cid}/plans", json={"date": "2026-12-15", "category": "inspection", "expected_cost_krw": 150000,
+                                               "place": "블루핸즈", "memo": "오전 10시"})
+    b = jbody(r)
+    plan = b.get("plan", {})
+    check("T-PA2 POST plans → 200, {status, plan} + 예약 키 집합(10-8-1)", r.status_code == 200 and set(b) == {"status", "plan"}
+          and set(plan) == PLAN_KEYS, (r.status_code, set(plan) ^ PLAN_KEYS))
+    check("T-PA2 값: 18일 남음·ok, 완료 필드 null", plan.get("remaining_days") == 18 and plan.get("status") == "ok"
+          and plan.get("remaining_km") is None and plan.get("completed_at") is None and plan.get("target_odometer_km") is None, plan)
+    pid = plan["id"]
+
+    r = c.put(f"/api/car_plans/{pid}", json={"memo": "수정", "target_odometer_km": 1500})
+    b = jbody(r)
+    check("T-PA2 PUT plan → 200 {status, plan}, 목표 km 로 remaining_km 500 → upcoming", r.status_code == 200 and set(b) == {"status", "plan"}
+          and b["plan"]["memo"] == "수정" and b["plan"]["remaining_km"] == 500 and b["plan"]["status"] == "upcoming", b)
+
+    r = c.post(f"/api/cars/{cid}/plans", json={"date": "2026-11-20", "category": "etc"})
+    check("T-PA2 지난 날짜 → 400 invalid_field/date/past_date", r.status_code == 400 and jbody(r) == {
+        "status": "failed", "reason": "invalid_field", "field": "date", "detail": "past_date"}, jbody(r))
+    r = c.post(f"/api/cars/{cid}/plans", json={"date": "2035-01-01", "category": "etc"})
+    check("T-PA2 3년 초과 → 400 too_far", r.status_code == 400 and jbody(r).get("detail") == "too_far", jbody(r))
+
+    b = jbody(c.get("/api/cars"))
+    check("T-PA3 GET /api/cars: plan_date_max·settings.plan_max_months·cars[].plans·trash.plans", b.get("plan_date_max") == "2029-11-27"
+          and b["settings"] == {"upcoming_km": 500, "upcoming_days": 7, "trash_days": 30, "odometer_stale_days": 30,
+                                "plan_max_months": 36}
+          and [set(x) for x in b["cars"][0]["plans"]] == [PLAN_KEYS] and b["trash"]["plans"] == [], b)
+
+    r = c.delete(f"/api/car_plans/{pid}")
+    b = jbody(r)
+    check("T-PA2 DELETE plan → 200 plan_id/deleted_at/purge_at", r.status_code == 200 and set(b) == {"status", "plan_id", "deleted_at", "purge_at"}
+          and b["plan_id"] == pid and b["purge_at"] == "2026-12-27 10:00:00", b)
+    r = c.delete(f"/api/car_plans/{pid}")
+    check("T-PA2 다시 DELETE → 409 already_deleted", r.status_code == 409 and jbody(r).get("reason") == "already_deleted")
+    r = c.put(f"/api/car_plans/{pid}", json={"memo": "x"})
+    check("T-PA2 휴지통 예약 PUT → 409 deleted", r.status_code == 409 and jbody(r).get("reason") == "deleted")
+    b = jbody(c.get("/api/cars"))
+    check("T-PA3 trash.plans 키 집합(car_nickname·purge_at 포함), cars[].plans 는 빔",
+          [set(x) for x in b["trash"]["plans"]] == [TRASH_PLAN_KEYS] and b["cars"][0]["plans"] == [], b["trash"])
+    r = c.post(f"/api/car_plans/{pid}/restore")
+    check("T-PA2 restore → 200 {status, plan}", r.status_code == 200 and set(jbody(r)) == {"status", "plan"}
+          and set(jbody(r)["plan"]) == PLAN_KEYS)
+    r = c.post(f"/api/car_plans/{pid}/restore")
+    check("T-PA2 다시 restore → 409 not_deleted", r.status_code == 409 and jbody(r).get("reason") == "not_deleted")
+
+    r = c.post(f"/api/car_plans/{pid}/complete", json={"date": "2026-12-10"})
+    check("T-PA2 complete: 미래 날짜 → 400 future_date(기록 필드명), 예약은 그대로", r.status_code == 400 and jbody(r) == {
+        "status": "failed", "reason": "invalid_field", "field": "date", "detail": "future_date"}
+          and len(jbody(c.get("/api/cars"))["cars"][0]["plans"]) == 1, jbody(r))
+    r = c.post(f"/api/car_plans/{pid}/complete", json={"odometer_km": 1200, "cost_krw": 99000})
+    b = jbody(r)
+    rec = b.get("record", {})
+    check("T-PA2 complete → 200 {status, record, plan, car, odometer_updated}", r.status_code == 200
+          and set(b) == {"status", "record", "plan", "car", "odometer_updated"}, (r.status_code, set(b)))
+    check("T-PA2 complete: 기록 키 집합·from_plan_id·기본값(날짜=오늘, 종류=예약), 예약 완료 필드, 차량 주행거리 갱신",
+          set(rec) == REC_KEYS and rec["from_plan_id"] == pid and rec["date"] == "2026-11-27" and rec["category"] == "inspection"
+          and rec["cost_krw"] == 99000 and b["plan"]["completed_at"] == "2026-11-27 10:00:00"
+          and b["plan"]["completed_record_id"] == rec["id"] and b["odometer_updated"] is True and b["car"]["odometer_km"] == 1200, b)
+    g = jbody(c.get("/api/cars"))
+    check("T-PA2 완료한 예약은 cars[].plans 에서 사라지고 기록 목록에 생김", g["cars"][0]["plans"] == []
+          and rec["id"] in {x["id"] for x in g["cars"][0]["records"]})
+    again = [c.post(f"/api/car_plans/{pid}/complete", json={}), c.put(f"/api/car_plans/{pid}", json={"memo": "x"}),
+             c.delete(f"/api/car_plans/{pid}")]
+    check("T-PA2 완료된 예약: 다시 complete / PUT / DELETE → 전부 409 completed",
+          [r_.status_code for r_ in again] == [409] * 3 and [jbody(r_).get("reason") for r_ in again] == ["completed"] * 3,
+          [(r_.status_code, jbody(r_)) for r_ in again])
+
+    r = c.post(f"/api/car_plans/{pid}/reopen")
+    b = jbody(r)
+    check("T-PA2 reopen → 200 {status, plan, trashed_record_id}, 완료 취소·기록은 휴지통", r.status_code == 200
+          and set(b) == {"status", "plan", "trashed_record_id"} and b["trashed_record_id"] == rec["id"]
+          and b["plan"]["completed_at"] is None and b["plan"]["completed_record_id"] is None, b)
+    g = jbody(c.get("/api/cars"))
+    check("T-PA2 reopen 후: 예약 다시 활성, 기록은 trash.records, 차량 주행거리는 안 내려감(1200)",
+          [x["id"] for x in g["cars"][0]["plans"]] == [pid] and rec["id"] in {x["id"] for x in g["trash"]["records"]}
+          and g["cars"][0]["odometer_km"] == 1200, g)
+    r = c.post(f"/api/car_plans/{pid}/reopen")
+    check("T-PA2 미완료 reopen → 409 not_completed", r.status_code == 409 and jbody(r).get("reason") == "not_completed")
+
+    # 본문 규칙(예약 라우트도 기록과 같음)
+    r = c.post(f"/api/cars/{cid}/plans", data={"date": "2026-12-15", "category": "etc"})
+    check("T-PA2 plans POST form 전송 → 400 invalid_body", r.status_code == 400 and jbody(r).get("reason") == "invalid_body")
+    r = c.put(f"/api/car_plans/{pid}", data={"memo": "x"})
+    check("T-PA2 plan PUT form 전송 → 400 invalid_body", r.status_code == 400 and jbody(r).get("reason") == "invalid_body")
+    r = c.post(f"/api/car_plans/{pid}/complete")
+    check("T-PA2 complete 본문 없음(JSON 객체 아님) → 400 invalid_body", r.status_code == 400 and jbody(r).get("reason") == "invalid_body")
+    big = json.dumps({"date": "2026-12-15", "category": "etc", "memo": "a" * 17000})
+    r = c.post(f"/api/cars/{cid}/plans", data=big, content_type="application/json")
+    check("T-PA2 plans POST 16KB 초과 → 413 too_large", r.status_code == 413 and jbody(r).get("reason") == "too_large")
+    r = c.post(f"/api/cars/{cid}/plans", data='{"date":"2026-12-15","category":"etc","target_odometer_km":NaN}',
+               content_type="application/json")
+    check("T-PA2 NaN → 400 invalid_body", r.status_code == 400 and jbody(r).get("reason") == "invalid_body")
+    r = c.post(f"/api/cars/{'f' * 12}/plans", json={"date": "2026-12-15", "category": "etc"})
+    check("T-PA2 없는 차량에 예약 → 404 not_found", r.status_code == 404 and jbody(r) == {"status": "failed", "reason": "not_found"})
+    r = c.post(f"/api/car_plans/{'f' * 12}/reopen")
+    check("T-PA2 없는 예약 reopen → 404", r.status_code == 404)
+
+    # 차량 휴지통 → 예약 쓰기는 car_deleted
+    new_throttle()
+    p2 = jbody(c.post(f"/api/cars/{cid}/plans", json={"date": "2026-12-20", "category": "etc"}))["plan"]["id"]
+    p3 = jbody(c.post(f"/api/cars/{cid}/plans", json={"date": "2026-12-21", "category": "etc"}))["plan"]["id"]
+    c.delete(f"/api/car_plans/{p2}")
+    r = c.post(f"/api/cars/{cid}/delete", json={"password": PW})
+    check("T-PA2 차량 삭제(재인증) 성공", r.status_code == 200, (r.status_code, jbody(r)))
+    g = jbody(c.get("/api/cars"))
+    check("T-PA3 trash.cars[].plan_count = 휴지통 아닌 미완료 예약 수(2), 차량째 휴지통이면 trash.plans 는 비어 보임",
+          g["trash"]["cars"][0]["plan_count"] == 2 and g["trash"]["plans"] == [], g["trash"])
+    got = {
+        "POST plans": c.post(f"/api/cars/{cid}/plans", json={"date": "2026-12-15", "category": "etc"}),
+        "PUT": c.put(f"/api/car_plans/{p3}", json={"memo": "x"}),
+        "DELETE": c.delete(f"/api/car_plans/{p3}"),
+        "restore": c.post(f"/api/car_plans/{p2}/restore"),
+        "complete": c.post(f"/api/car_plans/{p3}/complete", json={}),
+    }
+    bad = {k: (r_.status_code, jbody(r_).get("reason")) for k, r_ in got.items()
+           if not (r_.status_code == 409 and jbody(r_).get("reason") == "car_deleted")}
+    check("T-PA2 휴지통 차량: 예약 추가·수정·삭제·복원·완료 → 409 car_deleted", not bad, bad)
+    c.post(f"/api/cars/{cid}/restore")
+    g = jbody(c.get("/api/cars"))
+    check("T-PA2 차량 복원 → 예약이 삭제 전 상태 그대로(개별 삭제한 예약은 휴지통 유지)",
+          {x["id"] for x in g["cars"][0]["plans"]} == {pid, p3} and [x["id"] for x in g["trash"]["plans"]] == [p2], g)
+
+
+def plan_item(status="upcoming", key="plan:p1aaaaaaaaaa|2026-12-01|", **kw):
+    base = item(key=key, status=status)
+    base.update({"kind": "plan", "plan_id": "p1aaaaaaaaaa"})
+    base.update(kw)
+    return base
+
+
+def test_pn1_levels():
+    print("\nT-PN1. 예약 단계 알림(upcoming → d1 → today → overdue → 7일마다) + 기존 레벨 호환")
+    t0 = date(2026, 11, 27)
+    key = "plan:p1aaaaaaaaaa|2026-12-01|"
+    up, d1, td, od = (plan_item(s_) for s_ in ("upcoming", "d1", "today", "overdue"))
+
+    def st(level, on="2026-11-27"):
+        return {"version": 1, "sent": {key: {"level": level, "sent_on": on}}}
+
+    check("_LEVEL 순서 upcoming < d1 < today < overdue", ca._LEVEL == {"upcoming": 1, "d1": 2, "today": 3, "overdue": 4})
+    check("처음(upcoming) → 보냄", ca.select_alerts([up], {"version": 1, "sent": {}}, t0) == [up])
+    check("같은 날 재실행 → 안 보냄", ca.select_alerts([up], st("upcoming"), t0) == [])
+    check("upcoming → d1 → 보냄", ca.select_alerts([d1], st("upcoming"), t0) == [d1])
+    check("d1 재실행 → 안 보냄", ca.select_alerts([d1], st("d1"), t0) == [])
+    check("d1 → today → 보냄", ca.select_alerts([td], st("d1"), t0) == [td])
+    check("today 재실행 → 안 보냄", ca.select_alerts([td], st("today"), t0) == [])
+    check("today → overdue → 보냄", ca.select_alerts([od], st("today"), t0) == [od])
+    check("overdue 6일 후 → 안 보냄", ca.select_alerts([od], st("overdue"), t0 + timedelta(days=6)) == [])
+    check("overdue 7일 후 → 재알림", ca.select_alerts([od], st("overdue"), t0 + timedelta(days=7)) == [od])
+    check("단계를 건너뛰어 들어오면(처음부터 today) 그 단계 1번만", ca.select_alerts([td], {"version": 1, "sent": {}}, t0) == [td]
+          and ca.select_alerts([td], st("today"), t0 + timedelta(days=3)) == [])
+    check("레벨이 내려가도(날짜를 뒤로 고침) 보내지 않음: today → upcoming", ca.select_alerts([up], st("today"), t0) == [])
+    check("d1·today 는 overdue 와 달리 날이 지나도 재알림 없음", ca.select_alerts([d1], st("d1"), t0 + timedelta(days=30)) == []
+          and ca.select_alerts([td], st("today"), t0 + timedelta(days=30)) == [])
+    # 기존(기록 예정) 상태 파일 호환: 키 형식·레벨 이름 그대로 유효
+    rec_up = item(key="r1aaaaaaaaaa|2026-12-01|", status="upcoming")
+    rec_od = item(key="r1aaaaaaaaaa|2026-12-01|", status="overdue")
+    old_state = {"version": 1, "sent": {"r1aaaaaaaaaa|2026-12-01|": {"level": "upcoming", "sent_on": "2026-11-27"}}}
+    check("기존 상태 파일(레벨 이름 upcoming)을 그대로 읽어 같은 단계는 다시 안 울림, overdue 로 올라가면 울림",
+          ca.select_alerts([rec_up], old_state, t0) == [] and ca.select_alerts([rec_od], old_state, t0) == [rec_od])
+    # 필드 제목 / 본문
+    for status_, label in (("upcoming", "[예약 임박]"), ("d1", "[예약 내일]"), ("today", "[예약 오늘]"), ("overdue", "[예약 지남]")):
+        name, _value = ca._field_for(plan_item(status_))
+        check(f"필드 제목 {label}", label in name and "아반떼 · 기타" in name, name)
+    _n, v_od = ca._field_for(plan_item("overdue"))
+    _n, v_up = ca._field_for(plan_item("upcoming"))
+    check("overdue 본문 끝에만 '완료했다면 대시보드에서 완료 처리하세요' 안내", v_od.endswith("처리하세요") and "처리하세요" not in v_up, (v_od, v_up))
+    _n, v1 = ca._field_for(plan_item("upcoming", odometer_stale=True, due_km=None))
+    _n, v2 = ca._field_for(plan_item("upcoming", odometer_stale=True, due_km=2000, remaining_km=500))
+    _n, v3 = ca._field_for(item(status="upcoming", odometer_stale=True))
+    check("주행거리 기준일 안내: 목표 km 없는 예약엔 생략, 목표 km 있는 예약·기록 예정(기존 동작)엔 표시",
+          "※" not in v1 and "※" in v2 and "※" in v3, (v1, v2, v3))
+    _n, v4 = ca._field_for(plan_item("upcoming", due_km=2000, remaining_km=500, car_odometer_km=1500))
+    check("목표 km 가 있으면 '예정 …km (현재 …, …km 남음)' 줄이 붙음", "예정 2,000km (현재 1,500km, 500km 남음)" in v4, v4)
+
+
+def test_pn2_keys():
+    print("\nT-PN2. 예약 키: 변경 시 새 키, 완료·삭제 시 정리, 기존 상태 파일 호환")
+    reset_store()
+    t_create = datetime(2026, 11, 1, 9, 0)
+    car = cm.add_car({"nickname": "아반떼", "odometer_km": 1000}, t_create)
+    p = cm.add_plan(car["id"], {"date": "2026-12-01", "category": "inspection"}, t_create)
+    items = cm.collect_active_plans(TODAY)
+    old_key = items[0]["key"] if items else None
+    check("collect_active_plans 항목: kind=plan, 키 = plan:<id>|<date>|<목표km 빈칸>", len(items) == 1 and old_key == f"plan:{p['id']}|2026-12-01|"
+          and items[0]["kind"] == "plan" and items[0]["plan_id"] == p["id"] and items[0]["status"] == "upcoming"
+          and items[0]["remaining_days"] == 4, items)
+    check("항목에 차량번호·메모·장소·비용 필드가 없음", not ({"plate", "memo", "place", "expected_cost_krw"} & set(items[0])), set(items[0]))
+    cm.add_record(car["id"], {"date": "2026-05-30", "category": "insurance_tax", "next_interval_months": 6}, t_create)
+    sch = cm.collect_active_schedules(TODAY)
+    check("기록 예정 항목: kind=schedule 추가, 키 형식(record_id|due_date|due_km) 불변", len(sch) == 1 and sch[0]["kind"] == "schedule"
+          and sch[0]["key"] == f"{sch[0]['record_id']}|2026-11-30|", sch)
+
+    state = {"version": 1, "sent": {old_key: {"level": "upcoming", "sent_on": "2026-11-27"}}}
+    cm.update_plan(p["id"], {"date": "2026-12-02"}, NOW)
+    new_items = cm.collect_active_plans(TODAY)
+    pruned = ca.prune_state(state, {i["key"] for i in new_items})
+    check("예약 날짜를 바꾸면 키가 바뀌어 옛 키는 정리되고, 새 키는 upcoming 부터 다시 시작",
+          new_items[0]["key"] == f"plan:{p['id']}|2026-12-02|" and old_key not in pruned["sent"]
+          and ca.select_alerts([new_items[0]], pruned, TODAY) == [new_items[0]])
+    cm.update_plan(p["id"], {"target_odometer_km": 1500}, NOW)
+    check("목표 km 를 넣어도 키가 바뀜(…|1500)", cm.collect_active_plans(TODAY)[0]["key"] == f"plan:{p['id']}|2026-12-02|1500")
+    key_now = cm.collect_active_plans(TODAY)[0]["key"]
+    state2 = {"version": 1, "sent": {key_now: {"level": "upcoming", "sent_on": "2026-11-27"}}}
+    cm.complete_plan(p["id"], {}, NOW)
+    check("완료하면 활성 목록에서 빠져 상태 키 정리", cm.collect_active_plans(TODAY) == []
+          and key_now not in ca.prune_state(state2, {i["key"] for i in cm.collect_active_plans(TODAY)})["sent"])
+    p2 = cm.add_plan(car["id"], {"date": "2026-12-05", "category": "wash"}, NOW)
+    k2 = cm.collect_active_plans(TODAY)[0]["key"]
+    cm.delete_plan(p2["id"], NOW)
+    check("삭제하면 활성 목록에서 빠져 상태 키 정리", cm.collect_active_plans(TODAY) == []
+          and k2 not in ca.prune_state({"version": 1, "sent": {k2: {"level": "upcoming", "sent_on": "2026-11-27"}}}, set())["sent"])
+
+    # 운영 중인 기존 상태 파일(기록 예정 키만 있음)을 그대로 읽어 기존 예정이 다시 울리지 않는다
+    car2, over, soon = seed_overdue_car()
+    with open(ca.STATE_FILE, "w", encoding="utf-8") as f:
+        json.dump({"version": 1, "sent": {f"{over['id']}|2026-07-01|": {"level": "overdue", "sent_on": "2026-11-27"},
+                                          f"{soon['id']}|2026-11-30|": {"level": "upcoming", "sent_on": "2026-11-27"}}}, f)
+    ch = FakeChannel()
+    with mock.patch.object(ca, "CAR_CHANNEL_ID", 4242):
+        run_cycle(FakeClient(ch), datetime(2026, 11, 27, 9, 0))
+    st_after = ca.load_alert_state()
+    check("기존 상태 파일 + 기존 예정 → 다시 울리지 않음(전송 0건), 키·레벨 이름 유지", ch.sent == []
+          and set(st_after["sent"]) == {f"{over['id']}|2026-07-01|", f"{soon['id']}|2026-11-30|"}
+          and st_after["sent"][f"{over['id']}|2026-07-01|"]["level"] == "overdue", st_after)
+    os.remove(ca.STATE_FILE)
+
+
+def test_pn3_cycle():
+    print("\nT-PN3. _cycle: 예약 + 기록 예정이 한 임베드에 레벨순, 제목 [예약 …], 민감정보·멘션")
+    car, over, soon = seed_overdue_car()
+    if os.path.exists(ca.STATE_FILE):
+        os.remove(ca.STATE_FILE)
+    t = datetime(2026, 11, 27, 9, 0)
+    p_up = cm.add_plan(car["id"], {"date": "2026-11-29", "category": "tire", "place": "비밀장소2", "memo": "비밀메모2",
+                                   "expected_cost_krw": 77777}, t)
+    p_td = cm.add_plan(car["id"], {"date": "2026-11-27", "category": "wash"}, t)
+    p_od = cm.add_plan(car["id"], {"date": "2026-11-26", "category": "parts"}, t)
+    ch = FakeChannel()
+    cl = FakeClient(ch)
+    with mock.patch.object(ca, "CAR_CHANNEL_ID", 4242):
+        run_cycle(cl, t)
+        check("임베드 1개, 필드 5개(기록 예정 2 + 예약 3)", len(ch.sent) == 1 and len(ch.sent[0]["embed"].fields) == 5, ch.sent)
+        names = [f.name for f in ch.sent[0]["embed"].fields] if ch.sent else []
+        order_ok = (len(names) == 5 and "[기한 경과]" in names[0] and "[예약 지남]" in names[1] and "[예약 오늘]" in names[2]
+                    and "[예약 임박]" in names[3] and "[임박]" in names[4] and "[예약" not in names[4])
+        check("레벨 높은 순(overdue → today → upcoming), 같은 레벨은 남은 일수 오름차순", order_ok, names)
+        text = json.dumps(ch.sent[0]["embed"].to_dict(), ensure_ascii=False)
+        check("예약 제목에 별명·종류가 들어감", "[예약 지남] @everyone 아반떼 · 부품교체" in text and "[예약 오늘]" in text, text)
+        check("메시지에 차량번호·메모·장소·비용(기록·예약 모두) 없음", not any(x in text for x in (
+            "99허9999", "비밀메모", "비밀장소", "12345", "12,345", "77777", "77,777")), text)
+        check("지남 예약에만 '완료 처리하세요' 안내", text.count("처리하세요") == 1, text.count("처리하세요"))
+        check("allowed_mentions 가 AllowedMentions.none()", ch.sent[0]["allowed_mentions"].to_dict() == discord.AllowedMentions.none().to_dict())
+        check("회차에 overdue 가 있으면 임베드 색 빨강", ch.sent[0]["embed"].color.value == 0xE74C3C, ch.sent[0]["embed"].color)
+        state = ca.load_alert_state()
+        check("전송한 예약만 상태에 기록(키 = plan:<id>|<date>|, 레벨 이름 저장)",
+              state["sent"].get(f"plan:{p_up['id']}|2026-11-29|", {}).get("level") == "upcoming"
+              and state["sent"].get(f"plan:{p_td['id']}|2026-11-27|", {}).get("level") == "today"
+              and state["sent"].get(f"plan:{p_od['id']}|2026-11-26|", {}).get("level") == "overdue", state)
+        run_cycle(cl, datetime(2026, 11, 27, 10, 0))
+        check("같은 날 재실행 → 중복 없음", len(ch.sent) == 1)
+        run_cycle(cl, datetime(2026, 11, 28, 9, 0))
+        check("다음 날: 예약 upcoming → d1, today → overdue 로 단계가 올라간 2건만 전송(기존 항목은 재전송 없음)",
+              len(ch.sent) == 2 and len(ch.sent[1]["embed"].fields) == 2, [len(m["embed"].fields) for m in ch.sent])
+        n2 = [f.name for f in ch.sent[1]["embed"].fields] if len(ch.sent) > 1 else []
+        check("다음 날 필드: [예약 지남] 다음 [예약 내일]", len(n2) == 2 and "[예약 지남]" in n2[0] and "[예약 내일]" in n2[1], n2)
+        run_cycle(cl, datetime(2026, 11, 28, 10, 0))
+        check("그날 재실행 → 중복 없음", len(ch.sent) == 2)
+        # 예약을 완료·삭제하면 다음 회차에 상태 키가 정리된다
+        cm.complete_plan(p_od["id"], {}, datetime(2026, 11, 28, 9, 30))
+        cm.delete_plan(p_up["id"], datetime(2026, 11, 28, 9, 30))
+        run_cycle(cl, datetime(2026, 11, 28, 11, 0))
+        left = set(ca.load_alert_state()["sent"])
+        check("완료·삭제한 예약의 키는 정리되고 남은 예약 키만 유지", f"plan:{p_od['id']}|2026-11-26|" not in left
+              and f"plan:{p_up['id']}|2026-11-29|" not in left and f"plan:{p_td['id']}|2026-11-27|" in left, left)
+    # 손상 회차: plans 만 깨져도 예약 수집에서 CarStoreCorrupt → 회차 건너뜀(상태 정리 없음)
+    before_state = json.dumps({"version": 1, "sent": {"keep|2026-01-01|": {"level": "overdue", "sent_on": "2026-11-01"}}})
+    with open(ca.STATE_FILE, "w", encoding="utf-8") as f:
+        f.write(before_state)
+    good = open(cm.CARS_FILE, "rb").read()
+    data = json.loads(good.decode("utf-8"))
+    data["plans"] = 5     # plans 만 손상
+    with open(cm.CARS_FILE, "w", encoding="utf-8") as f:
+        json.dump(data, f)
+    ch6 = FakeChannel()
+    with mock.patch.object(ca, "CAR_CHANNEL_ID", 4242):
+        run_cycle(FakeClient(ch6), datetime(2026, 11, 28, 13, 0))
+    check("plans 가 손상되면 회차 건너뜀(전송·상태 정리 없음)", ch6.sent == [] and open(ca.STATE_FILE, encoding="utf-8").read() == before_state)
+    with open(cm.CARS_FILE, "wb") as f:
+        f.write(good)
+
+
 def test_s1_sync_excludes():
     print("\nT-S1. sync_s9 제외 목록")
     path = os.path.abspath(os.path.join(PROJECT_ROOT, "..", "sync_manager", "sync_s9.py"))
@@ -851,7 +1177,8 @@ def main():
     print("=" * 70)
     tests = [test_a1_unauth, test_a2_roundtrip, test_a3_body, test_a4_ids, test_a5_delete_reauth, test_a6_throttle,
              test_a7_shared_budget, test_a8_no_password_leak, test_a9_corrupt, test_a10_page,
-             test_n1_select, test_n3_n4_cycle, test_n5_chunking, test_n6_n7, test_s1_sync_excludes]
+             test_n1_select, test_n3_n4_cycle, test_n5_chunking, test_n6_n7,
+             test_pa2_pa3_plans, test_pn1_levels, test_pn2_keys, test_pn3_cycle, test_s1_sync_excludes]
     global FAIL
     set_admin_password(PW)
     try:

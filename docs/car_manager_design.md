@@ -4,7 +4,8 @@
 - **작성**: senior-dev (멀티에이전트 오케스트레이터)
 - **상태**: 설계 확정 (구현 대기)
 - **대상 프로젝트**: `C:\Users\user\butler_pjt\dev_pjt\my_butler`
-- **관련 ADR**: [ADR-0013](adr/0013-car-manager-trash-reauth-alerts.md) (휴지통 데이터 모델 · 차량 삭제 재인증 경로 · 알림 방식), [ADR-0011](adr/0011-butler-auth-boundary.md) (인증 경계 — 이 기능이 재사용)
+- **관련 ADR**: [ADR-0013](adr/0013-car-manager-trash-reauth-alerts.md) (휴지통 데이터 모델 · 차량 삭제 재인증 경로 · 알림 방식), [ADR-0011](adr/0011-butler-auth-boundary.md) (인증 경계 — 이 기능이 재사용), [ADR-0014](adr/0014-car-plans-separate-array.md) (예약(미래 일정) 데이터 모델 · 완료 처리 · 주행거리 기준값)
+- **2차 확장 (2026-12-01)**: 예약(미래 일정) 기능 — **10장**. 설계 확정(구현 대기). 10장과 1~9장이 다르면 10장이 우선이며, 바뀐 기존 절에는 "(→ 10장)" 표시를 해 두었습니다.
 - **범위 밖**: 2단계(비용 통계·차트), 사진 업로드, 주유 기록(카테고리만 나중에 추가할 수 있게 구조를 잡아 둠)
 
 이 문서는 junior-dev(백엔드)와 ui-dev(화면)가 **서로 기다리지 않고 병렬로** 작업할 수 있도록 데이터 스키마와 API 계약을 확정한 것입니다. 필드명·엔드포인트·응답 형태·`reason` 코드는 양쪽이 지켜야 하는 약속이며, 바꿔야 할 이유가 생기면 먼저 오케스트레이터에게 알리십시오.
@@ -124,6 +125,8 @@
 
 `version` 은 지금 항상 `1`. 읽을 때 없으면 `1` 로 간주합니다.
 
+> **(→ 10장)** 2차 확장에서 최상위에 세 번째 배열 `plans`(예약)가 추가되고, 기록에 서버 관리 필드 `base_odometer_km`·`from_plan_id` 가 추가됩니다. 모두 "없으면 빈 배열/`null`" 로 읽으므로 기존 파일은 손대지 않고 그대로 읽힙니다. `version` 은 `1` 유지(10-2-4).
+
 ### 2-2. 차량 필드
 
 | 필드 | 타입 | 필수 | 규칙 |
@@ -150,7 +153,9 @@
 | `cost_krw` | int \| null | X | 비용(원). 0 ~ 100,000,000. 0 허용(무상 점검 등) |
 | `place` | string | X | 0~50자, 기본 `""` |
 | `memo` | string | X | 0~1000자, 줄바꿈 허용, 기본 `""` |
-| `next_interval_km` | int \| null | X | 다음 예정까지 주행거리 간격. 1 ~ 200,000. **설정하려면 `odometer_km` 이 있어야 함** (없으면 기준점이 없어 영원히 알림이 안 울림 → 400) |
+| `next_interval_km` | int \| null | X | 다음 예정까지 주행거리 간격. 1 ~ 200,000. **(→ 10-5 로 변경)** 기록 `odometer_km` 이 비어 있으면 차량 현재 주행거리를 `base_odometer_km` 로 저장해 기준점으로 씀. 차량 주행거리도 없을 때만 400 `requires_odometer` |
+| `base_odometer_km` | int \| null | 서버 | **(2차 추가, 10-5)** 주행거리 간격의 기준점 대용값. 클라이언트가 보내도 무시 |
+| `from_plan_id` | string \| null | 서버 | **(2차 추가, 10-4)** 예약을 완료 처리해서 생긴 기록이면 그 예약 id |
 | `next_interval_months` | int \| null | X | 다음 예정까지 개월 간격. 1 ~ 120 |
 | `schedule_closed_at` | string \| null | 서버 | 사용자가 "예정 끝내기"(구 완료/해제)를 누른 시각 (3-3) |
 | `created_at` / `updated_at` / `deleted_at` | | 서버 | 차량과 같음 |
@@ -223,7 +228,7 @@ CATEGORIES = [
 | 값 | 계산 |
 |---|---|
 | `due_date` | `next_interval_months` 가 있으면 `add_months(date, N)` — 말일 보정(1/31 + 1개월 = 2/28 또는 2/29). 표준 라이브러리 `calendar.monthrange` 로 구현(`dateutil` 은 requirements 에 없음) |
-| `due_km` | `next_interval_km` 가 있으면 `record.odometer_km + N` |
+| `due_km` | `next_interval_km` 가 있으면 `(record.odometer_km, 없으면 record.base_odometer_km) + N` **(→ 10-5)** |
 | `remaining_days` | `(due_date - 오늘).days` |
 | `remaining_km` | `due_km - car.odometer_km` (차량 주행거리가 `null` 이면 `null`) |
 
@@ -262,7 +267,7 @@ CATEGORIES = [
   ```json
   { "status": "failed", "reason": "invalid_field", "field": "memo", "detail": "too_long" }
   ```
-  `detail` 값: `required` | `type` | `range` | `too_long` | `invalid_chars` | `invalid_date` | `future_date` | `unknown_category` | `requires_odometer` | `not_schedulable`. 첫 번째로 걸린 필드 하나만 알려 줍니다.
+  `detail` 값: `required` | `type` | `range` | `too_long` | `invalid_chars` | `invalid_date` | `future_date` | `unknown_category` | `requires_odometer` | `not_schedulable` | **`past_date`** | **`too_far`** (굵은 두 개는 예약 전용, 10-3-2). 첫 번째로 걸린 필드 하나만 알려 줍니다.
 - 경로의 id(`<car_id>`, `<record_id>`)는 `^[0-9a-f]{12}$` 가 아니면 조회 없이 `404 not_found`.
 
 ### 3-5. 휴지통
@@ -315,7 +320,9 @@ CATEGORIES = [
 | 409 | `car_deleted` | 휴지통 차량에 기록 추가 / 그 차량의 기록 복원 |
 | 409 | `already_deleted` | 이미 휴지통에 있는 항목을 다시 삭제 |
 | 409 | `not_deleted` | 휴지통에 없는 항목을 복원 |
-| 409 | `too_many` | 개수 상한 (2-5) |
+| 409 | `too_many` | 개수 상한 (2-5, 예약은 10-2-3) |
+| 409 | `completed` | **(2차)** 이미 완료 처리된 예약을 수정·삭제·다시 완료하려 함 (10-4) |
+| 409 | `not_completed` | **(2차)** 완료되지 않은 예약을 완료 취소(reopen)하려 함 (10-4) |
 | 413 | `too_large` | 본문 16KB 초과 |
 | 429 | `too_many_attempts` | 재인증 시도 제한. `retry_after`(정수 초) + 헤더 `Retry-After` — `/vwap/login` 과 같은 형식 |
 | 500 | `save_failed` | 디스크 쓰기 실패 (예외 메시지는 응답에 넣지 않고 로그로만) |
@@ -469,7 +476,7 @@ render_template('car.html')       # 템플릿에 데이터·토큰을 넣지 않
 **`PUT /api/car_records/<record_id>`** — 부분 수정. 규칙은 차량 PUT 과 같고, 추가로:
 - `"schedule_closed": true` → `schedule_closed_at` = 지금, `false` → `null`. (bool 아니면 `invalid_field`/`type`)
 - `odometer_km` 을 바꾸면 2-4 자동 갱신 규칙 적용(올라가기만 함).
-- 수정 결과 `next_interval_km` 이 있는데 `odometer_km` 이 `null` 이 되면 `400 invalid_field / next_interval_km / requires_odometer`.
+- ~~수정 결과 `next_interval_km` 이 있는데 `odometer_km` 이 `null` 이 되면 `400 invalid_field / next_interval_km / requires_odometer`.~~ **(→ 10-5 로 변경)** 기록·차량 주행거리가 **둘 다** 없을 때만 400.
 → `200 {"status":"success","record":{...},"car":{...},"odometer_updated":false}`
 
 **`DELETE /api/car_records/<record_id>`** — 휴지통으로. 본문 없음, 비밀번호 없음.
@@ -494,6 +501,12 @@ render_template('car.html')       # 템플릿에 데이터·토큰을 넣지 않
 | PUT | `/api/car_records/<record_id>` | `admin_required` | 기록 수정·예정 완료 |
 | DELETE | `/api/car_records/<record_id>` | `admin_required` | 기록 휴지통 |
 | POST | `/api/car_records/<record_id>/restore` | `admin_required` | 기록 복원 |
+| POST | `/api/cars/<car_id>/plans` | `admin_required` | **(2차)** 예약 추가 (10-3) |
+| PUT | `/api/car_plans/<plan_id>` | `admin_required` | **(2차)** 예약 수정 |
+| DELETE | `/api/car_plans/<plan_id>` | `admin_required` | **(2차)** 예약 휴지통 |
+| POST | `/api/car_plans/<plan_id>/restore` | `admin_required` | **(2차)** 예약 복원 |
+| POST | `/api/car_plans/<plan_id>/complete` | `admin_required` | **(2차)** 완료 처리 = 기록 생성 (10-4) |
+| POST | `/api/car_plans/<plan_id>/reopen` | `admin_required` | **(2차)** 완료 취소 (10-4) |
 
 ### 4-6. 재인증 구현 — `api/reauth.py`
 
@@ -667,7 +680,7 @@ CPU 부담: 1시간에 한 번, 수 KB JSON 1개를 읽고 수십 건 계산. VW
 
 - 날짜(기본 오늘, `max` = 오늘), 종류(`categories` 중 `hidden: false`), 당시 주행거리, 비용, 장소, 메모(textarea), 다음 예정: 주행거리 간격(km) / 개월 간격.
 - 선택한 카테고리가 `schedulable: false` 면 다음 예정 칸 숨김.
-- 주행거리 간격을 입력했는데 당시 주행거리가 비어 있으면 **화면에서 먼저** "주행거리 간격을 쓰려면 당시 주행거리가 필요합니다" (서버도 400 으로 막음).
+- ~~주행거리 간격을 입력했는데 당시 주행거리가 비어 있으면 **화면에서 먼저** "주행거리 간격을 쓰려면 당시 주행거리가 필요합니다" (서버도 400 으로 막음).~~ **(→ 10-7-5 로 변경)** 당시 주행거리와 차량 현재 주행거리가 **둘 다** 비어 있을 때만 막음.
 - 엔진오일처럼 간격이 거의 고정인 항목은 **같은 차의 같은 카테고리 직전 기록의 간격 값을 기본값으로 미리 채워** 주면 편합니다(선택 구현, 서버 변경 없음).
 - 서버 `invalid_field` 응답의 `field` 로 해당 입력칸 옆에 메시지를 표시합니다. `detail` → 한글 문구 대응표를 화면 코드에 둡니다.
 - 저장 성공 후 `odometer_updated: true` 면 "현재 주행거리를 N km 로 갱신했습니다" 토스트.
@@ -816,9 +829,473 @@ CPU 부담: 1시간에 한 번, 수 KB JSON 1개를 읽고 수십 건 계산. VW
 
 ---
 
+## 10. 2차 확장 — 예약(미래 일정) (2026-12-01, 설계 확정 · 구현 대기)
+
+### 10-0. 왜 바꾸나 / 무엇을 바꾸나
+
+사용자 원문: *"현재 과거기록만 작성하는데, 예약하고싶어도 km를 적어야되는점이 불합리야, 미래일정도 등록하기 적합하게 해줘"*
+
+지금은 (1) 기록 날짜가 오늘+1일까지만 허용되고, (2) 앞으로의 일은 기록의 "다음 예정 간격"으로만 표현되며, (3) 주행거리 간격을 쓰려면 그 기록에 당시 주행거리를 반드시 적어야 합니다. 2차 확장은 세 가지를 합니다.
+
+| # | 내용 | 절 |
+|---|---|---|
+| A | **예약(plan)** — 날짜·종류만 필수, 미래 날짜 허용, 주행거리 불필요. 휴지통 규칙은 기록과 동일 | 10-2, 10-3 |
+| B | **완료 처리** — 예약 → 실제 기록 전환(되돌리기 가능) | 10-4 |
+| C | **주행거리 간격 기준값** — 기록 주행거리가 비면 차량 현재 주행거리를 기준으로 저장 | 10-5 |
+| D | **예약 알림** — 7일 이내 / 전날 / 당일 / 지남(7일마다 재알림), 목표 주행거리가 있으면 500km 기준도 | 10-6 |
+| E | **화면** — 차량 상세 맨 위 "다가오는 일정", 추가 버튼을 "기록 / 예약" 두 개로 | 10-7 |
+
+**바꾸지 않는 것**: 기록의 날짜 상한(오늘+1일), 기존 "다음 예정"(기록 기반 주기) 계산·대체 규칙·알림 규칙, 휴지통 30일, 인증·재인증, 저장 방식(원자적 쓰기·락·`.bak`·손상 보호), sync 제외 목록(같은 `data/cars.json` 파일이라 추가 항목 없음).
+
+### 10-1. 핵심 결정 요약 (근거·기각안은 ADR-0014)
+
+1. **예약은 `records` 와 분리된 최상위 배열 `plans` 에 둔다.** (`records[].kind` 필드 방식 기각) — 기존 기록 경로(대체 규칙·주행거리 자동 갱신·목록·개수 상한·앞으로의 비용 통계)가 예약을 **구조적으로** 볼 수 없게 해서 필터 누락 회귀를 원천 차단. 옛 코드로 되돌려도 `plans` 는 무시되고 파일에 그대로 보존됨.
+2. **완료 처리 = 새 기록 생성 + 예약에 완료 표시(`completed_at`, `completed_record_id`)** — 같은 객체의 종류를 바꾸지 않음. 되돌리기(`reopen`)는 생성된 기록을 휴지통으로 보내고 완료 표시를 지움(둘 다 30일 안에 복구 가능).
+3. **주행거리 간격 기준값은 별도 필드 `base_odometer_km`** — 기록의 `odometer_km`(실측값)를 지어내 채우지 않음. 대체 규칙의 정렬 키·주행거리 자동 갱신에 영향 0.
+4. **API 는 예약 전용 엔드포인트** (`/api/cars/<car_id>/plans`, `/api/car_plans/<plan_id>…`) — 기록 API 와 같은 경로 모양·같은 응답 규약·같은 인증.
+5. **알림은 기존 루프·상태 파일을 그대로 쓰고 레벨만 확장** (`upcoming < d1 < today < overdue`). 예약 키는 `plan:` 접두사로 구분.
+
+### 10-2. 데이터 스키마 추가
+
+#### 10-2-1. 파일 형태 (추가분만)
+
+```json
+{
+  "version": 1,
+  "cars": [ ... 변경 없음 ... ],
+  "records": [
+    {
+      "id": "5e0b7c11aa90", "car_id": "c81f0a2d93b4", "date": "2026-12-15", "category": "engine_oil",
+      "odometer_km": null, "cost_krw": 89000, "place": "", "memo": "",
+      "next_interval_km": 10000, "next_interval_months": 12,
+      "base_odometer_km": 48200,
+      "from_plan_id": "7a1c2e3f4b5d",
+      "schedule_closed_at": null, "created_at": "...", "updated_at": "...", "deleted_at": null
+    }
+  ],
+  "plans": [
+    {
+      "id": "7a1c2e3f4b5d",
+      "car_id": "c81f0a2d93b4",
+      "date": "2026-12-15",
+      "category": "inspection",
+      "target_odometer_km": null,
+      "expected_cost_krw": 150000,
+      "place": "블루핸즈 동탄점",
+      "memo": "오전 10시 예약",
+      "completed_at": null,
+      "completed_record_id": null,
+      "created_at": "2026-12-01 10:00:00",
+      "updated_at": "2026-12-01 10:00:00",
+      "deleted_at": null
+    }
+  ]
+}
+```
+
+#### 10-2-2. 예약 필드
+
+| 필드 | 타입 | 필수 | 규칙 |
+|---|---|---|---|
+| `id` | string | 서버 | `new_id()` (차량·기록과 같음) |
+| `car_id` | string | 서버 | URL 경로에서 정함. PUT 으로 못 바꿈 |
+| `date` | string | **O** | `YYYY-MM-DD`, 실제 존재하는 날짜. **오늘−1일 ~ `add_months(오늘, 36)`**(3년). 아래 10-3-2 |
+| `category` | string | **O** | 기록과 같은 규칙(3-1 의 `id`, `hidden` 이면 새로 못 씀). `schedulable` 은 예약과 무관 |
+| `target_odometer_km` | int \| null | X | 목표 주행거리(절대값, "이 km 쯤에 하기"). 0 ~ 2,000,000. **입력 안 해도 됨** |
+| `expected_cost_krw` | int \| null | X | 예상 비용(원). 0 ~ 100,000,000 |
+| `place` | string | X | 0~50자, 기본 `""` |
+| `memo` | string | X | 0~1000자, 줄바꿈 허용, 기본 `""` (시각은 여기에 적음 — 10-9) |
+| `completed_at` | string \| null | 서버 | 완료 처리 시각. `null` 이면 미완료 |
+| `completed_record_id` | string \| null | 서버 | 완료 처리로 생긴 기록 id |
+| `created_at` / `updated_at` / `deleted_at` | | 서버 | 기록과 같음 |
+
+필드 이름이 기록과 다른 이유: 기록의 `odometer_km`·`cost_krw` 는 "실제로 그랬다"는 사실이고, 예약의 값은 "목표·예상"입니다. 이름을 다르게 해 두면 나중에 통계·화면 코드가 둘을 섞어 쓰는 실수를 막습니다.
+
+#### 10-2-3. 기록 필드 추가 (서버 관리, 요청에 들어와도 무시)
+
+| 필드 | 의미 | 없을 때 |
+|---|---|---|
+| `base_odometer_km` | 주행거리 간격의 기준점 대용값 (10-5) | `null` 로 읽음 |
+| `from_plan_id` | 이 기록을 만든 예약 id (10-4) | `null` 로 읽음 |
+
+서버 관리 필드 목록(3-4 "무시" 대상)에 `base_odometer_km`, `from_plan_id`, `completed_at`, `completed_record_id` 를 추가합니다.
+
+개수 상한: **`MAX_PLANS = 1000`**(휴지통·완료 포함). 넘으면 `409 too_many`.
+
+#### 10-2-4. 하위 호환 규칙 (필수 — 운영 `data/cars.json` 은 손대지 않음)
+
+| 상황 | 처리 |
+|---|---|
+| 파일에 `plans` 키가 없음 (지금 운영 파일 전부) | `_load()` 에서 `data.setdefault("plans", [])`. **마이그레이션 스크립트 없음.** 다음 저장 때 `"plans": []` 가 자연히 써짐 |
+| `plans` 가 있는데 리스트가 아님 / 항목이 dict 가 아니거나 `id`(str) 없음 | `cars`·`records` 와 같이 `CarStoreCorrupt` (덮어쓰지 않음) |
+| 기존 기록에 `base_odometer_km`·`from_plan_id` 없음 | 읽을 때 `.get()` 으로 `None`. 파일을 일괄 수정하지 않음 |
+| `version` | **`1` 유지.** 지금 어떤 코드도 `version` 으로 분기하지 않고, 이번 변경은 전부 "없으면 빈 값"인 추가분이라 옛 리더·새 리더가 같은 파일을 안전하게 읽음. (`version` 은 기존 필드의 **의미**가 바뀔 때 올림) |
+| **옛 코드로 되돌림**(롤백) | 옛 `_load`/`_save` 는 dict 전체를 그대로 쓰므로 `plans` 와 새 기록 필드가 **보존됨**(옛 코드는 무시). 단 옛 코드에서 `base_odometer_km` 로만 기준점이 있는 기록은 주행거리 예정이 `unknown` 으로 보이고, 그 기록을 옛 화면에서 수정하면 `requires_odometer` 로 막힘 — 데이터 손실은 없음 |
+| 알림 상태 파일 `data/car_alert_state.json` | 기존 키(`record_id|due_date|due_km`)·레벨 이름(`upcoming`/`overdue`) 그대로 유효. 예약 키는 새 접두사라 충돌 없음 |
+
+### 10-3. 예약 등록·수정·삭제
+
+#### 10-3-1. 함수 (core/car_manager.py)
+
+`validate_plan(payload, now, partial, existing=None)`, `add_plan(car_id, payload, now)`, `update_plan(plan_id, payload, now)`, `delete_plan(plan_id, now)`, `restore_plan(plan_id, now)`, `complete_plan(plan_id, payload, now)`, `reopen_plan(plan_id, now)`. 모두 기존과 같이 `_mutate(now, op)` (락 안 읽기→정리→변경→저장) 한 덩어리입니다. 문자열·정수 검증은 기존 `_int_field`/`_str_field` 를 그대로 재사용합니다.
+
+#### 10-3-2. 검증 규칙
+
+- `date`
+  - 형식·실존·타입 검사는 기록과 동일(`type` / `invalid_date`).
+  - `d < 오늘 − 1일` → `past_date` ("지난 일은 '기록'으로 남기세요"). −1일은 기록의 +1일과 같은 시간대 여유.
+  - `d > add_months(오늘, 36)` → `too_far`.
+  - **수정(PUT)에서 보낸 `date` 가 저장된 값과 같으면 범위 검사를 건너뜀.** 화면은 수정 시 폼 전체를 다시 보내므로, 이미 날짜가 지난 예약의 메모만 고쳐도 `past_date` 로 막히면 안 됩니다(기존 `hidden` 카테고리의 `same_as_stored` 처리와 같은 방식).
+- `category`: 기록과 같음(`unknown_category`, `same_as_stored` 허용).
+- `target_odometer_km` 0~2,000,000, `expected_cost_krw` 0~100,000,000(0 허용): JSON 정수만.
+- `place`·`memo`: 기록과 같음.
+- 예약에는 `next_interval_*`·`odometer_km`·`cost_krw` 키가 없습니다. 보내도 무시(알 수 없는 키 규칙).
+
+#### 10-3-3. 휴지통 (3-5 와 동일 규칙)
+
+| 동작 | 규칙 |
+|---|---|
+| 삭제 `DELETE /api/car_plans/<id>` | 비밀번호 없음, 즉시 `deleted_at` + 화면 "되돌리기" 토스트. 이미 휴지통 `409 already_deleted`, 차량 휴지통 `409 car_deleted`, **완료된 예약 `409 completed`** |
+| 복원 `POST …/restore` | 휴지통에 없음 `409 not_deleted`, 차량 휴지통 `409 car_deleted` |
+| 수정 `PUT` | 휴지통 `409 deleted`, 차량 휴지통 `409 car_deleted`, 완료됨 `409 completed` |
+| 차량 휴지통 | 예약의 `deleted_at` 은 건드리지 않음 → 자동으로 숨김, 차량 복원 시 그대로 돌아옴 |
+| 영구삭제 (`_purge`) | ① `deleted_at` + 30일 경과 ② 차량이 영구삭제됐거나 `car_id` 차량이 없음(고아) ③ **완료된 예약은 `completed_at` + 30일 경과 시** 삭제(완료 사실은 기록이 이미 갖고 있고, 그때까지만 되돌리기 가능) |
+
+`_purge(data, now)` 는 내부적으로 `(차량, 기록, 예약)` 3개 수를 세고 로그를 `[Car] 휴지통 영구삭제: 차량 N, 기록 M, 예약 K` 로 남깁니다. **`purge_expired()` 의 반환값은 기존 `(차량 수, 기록 수)` 2-튜플을 유지**합니다(기존 테스트 T-C13 이 이 형태를 검사함). 단 저장 조건은 "셋 중 하나라도 > 0" 입니다.
+
+#### 10-3-4. 예약 상태 (응답 시점 계산, 저장 안 함)
+
+`remaining_days = (date − 오늘).days`, `remaining_km = target_odometer_km − car.odometer_km` (둘 중 하나라도 `null` 이면 `null`).
+
+`judge_plan_status(remaining_days, remaining_km)` — 위에서부터 먼저 맞는 것:
+
+| status | 조건 | 화면 배지 예 |
+|---|---|---|
+| `overdue` | `remaining_days < 0` **또는** `remaining_km <= 0` | `3일 지남` / `목표 km 도달` (빨강) |
+| `today` | `remaining_days == 0` | `D-DAY` (주황 진함) |
+| `d1` | `remaining_days == 1` | `D-1` (주황) |
+| `upcoming` | `2 <= remaining_days <= 7` **또는** `0 < remaining_km <= 500` | `D-5` (주황 옅음) |
+| `ok` | 그 외 | `D-23` (회색) |
+
+기준값은 기존 상수 `UPCOMING_DAYS = 7`, `UPCOMING_KM = 500` 을 그대로 씁니다. 날짜는 필수이므로 `unknown` 은 없습니다.
+
+### 10-4. 완료 처리 / 완료 취소
+
+#### 10-4-1. 완료 `POST /api/car_plans/<plan_id>/complete`
+
+요청 본문 = **기록 추가(4-4) 본문과 같은 형태**. 키가 없으면 아래 기본값을 씁니다(화면은 폼으로 전부 채워 보내는 것을 권장).
+
+| 키 | 없을 때 기본값 | 검증 |
+|---|---|---|
+| `date` | 오늘 | **기록 규칙 그대로**(미래 불가, 오늘+1일까지) |
+| `category` | 예약의 `category` | 기록 규칙 (완료 시 종류를 바꿔도 됨) |
+| `odometer_km` | `null` | 기록 규칙 (선택) |
+| `cost_krw` | `null` (예상 비용을 자동으로 옮기지 않음 — 실제 비용은 사용자가 확인해 넣음. 화면이 예상 비용을 미리 채워 줌) | 기록 규칙 |
+| `place` / `memo` | 예약의 값 | 기록 규칙 |
+| `next_interval_km` / `next_interval_months` | `null` | 기록 규칙 + 10-5 |
+
+처리 (한 번의 `_mutate` 안에서, 순서대로):
+
+1. 예약 조회 → 없음 `404` / 휴지통 `409 deleted` / 이미 완료 `409 completed`
+2. 차량 휴지통 → `409 car_deleted`
+3. 기본값을 채운 본문으로 `validate_record(..., partial=False)` → 실패 시 `400 invalid_field`(필드명은 기록 기준: `date`, `odometer_km` …)
+4. 기록 개수 상한 → `409 too_many`
+5. 새 기록 생성 (`from_plan_id = plan.id`), 10-5 기준값 적용, `_raise_odometer` (기존 기록 추가와 **완전히 같은** 경로 — 대체 규칙·주행거리 자동 갱신이 정상 기록처럼 작동)
+6. 예약에 `completed_at = 지금`, `completed_record_id = 새 기록 id`, `updated_at = 지금`
+7. 저장
+
+구현 메모: 5번은 `add_record` 의 `op` 안쪽을 `_insert_record(data, car, cleaned, now, from_plan_id=None)` 같은 내부 함수로 빼서 `add_record` 와 `complete_plan` 이 같이 쓰게 하십시오. 두 경로가 갈라지면 대체·자동 갱신 규칙이 어긋납니다.
+
+응답 `200`:
+```json
+{
+  "status": "success",
+  "record": { "...기록 + schedule...": "", "from_plan_id": "7a1c2e3f4b5d" },
+  "plan": { "...예약...": "", "completed_at": "2026-12-15 18:20:00", "completed_record_id": "5e0b7c11aa90" },
+  "car": { "...차량...": "" },
+  "odometer_updated": true
+}
+```
+
+#### 10-4-2. 완료 취소 `POST /api/car_plans/<plan_id>/reopen` (본문 없음)
+
+화면의 "기록으로 옮겼습니다 [되돌리기]" 토스트가 부릅니다.
+
+1. 예약 조회 → 없음(30일 지나 영구삭제 포함) `404` / 완료 아님 `409 not_completed` / 휴지통 `409 deleted`
+2. 차량 휴지통 → `409 car_deleted`
+3. `completed_record_id` 기록이 있고 휴지통이 아니면 → 그 기록을 **휴지통으로**(`deleted_at = 지금`). 이미 휴지통이거나 없으면 그대로 둠
+4. 예약의 `completed_at`, `completed_record_id` → `null`
+5. 저장
+
+응답 `200 {"status":"success","plan":{...},"trashed_record_id":"5e0b7c11aa90" | null}`
+
+- 기록을 바로 지우지 않고 휴지통으로 보내는 이유: 완료 후 사용자가 그 기록을 고쳤을 수 있습니다. 되돌리기도 되돌릴 수 있어야 합니다.
+- 주행거리 자동 갱신(`_raise_odometer`)으로 올라간 차량 주행거리는 **내리지 않습니다**(2-4 와 같은 원칙).
+- 완료된 예약은 어디에도 목록으로 보이지 않습니다(기록이 그 역할). v1 의 되돌리기 수단은 **토스트뿐**입니다. 기록 카드에 "예약에서 완료됨" 표시는 `from_plan_id` 로 할 수 있으나 그 카드에서의 완료 취소 버튼은 범위 밖(10-9).
+- 완료로 생긴 기록을 사용자가 기록 목록에서 직접 삭제해도 예약은 **완료 상태 유지**(다시 나타나지 않음). 예약을 되살리고 싶으면 토스트 되돌리기만 씀.
+
+### 10-5. 주행거리 간격 기준값 (`base_odometer_km`)
+
+**규칙** — 기록을 추가·수정·완료 처리할 때, **락 안에서**(차량 값을 봐야 하므로) 병합된 결과에 적용:
+
+| 병합 결과 | `base_odometer_km` |
+|---|---|
+| `next_interval_km` 가 `null` | `null` 로 지움 |
+| 기록 `odometer_km` 가 있음 | `null` 로 지움 (실측값이 우선) |
+| `next_interval_km` 있음 + 기록 `odometer_km` 없음 + **이미 저장된 `base_odometer_km` 가 있음** | **그대로 유지** |
+| `next_interval_km` 있음 + 기록 `odometer_km` 없음 + 저장된 값 없음 | 차량 현재 `odometer_km` 로 채움 |
+| 위 경우인데 차량 `odometer_km` 도 `null` | `400 invalid_field / next_interval_km / requires_odometer` |
+
+- "이미 있으면 유지"가 핵심입니다. 화면은 수정 때 폼 전체를 다시 보내므로, "요청에 `next_interval_km` 가 있으면 다시 채움"으로 구현하면 **메모만 고쳐도 기준점이 현재 주행거리로 밀려 예정 km 가 뒤로 미뤄집니다.**
+- 기존 `validate_record` 끝의 `requires_odometer` 교차 검사는 **삭제**하고, 위 규칙을 `_apply_base_odometer(rec, car)` 로 `add_record`·`update_record`·`complete_plan` 의 `op` 안에서 호출합니다(검증 함수는 락 밖에서 돌아 차량 값을 모름). `op` 안에서 `CarError` 를 내면 저장되지 않으므로 안전합니다.
+- `compute_schedule`: `odo = record.odometer_km if not None else record.base_odometer_km`.
+- **바뀌지 않는 것**: 대체 규칙 정렬 키 `_order_key` 는 여전히 기록 `odometer_km` 만 봄(지어낸 값이 순서를 바꾸지 않음). `_raise_odometer` 도 기록 `odometer_km` 만 봄(기준값은 차량 값 그 자체라 올릴 일이 없음).
+- 응답의 `schedule` 에 `"due_km_basis": "record" | "car" | null` 추가 (`null` = 주행거리 간격 없음). 화면은 `"car"` 면 "(기준: 입력 당시 차량 주행거리 48,200km)" 를 표시.
+- 한계(화면 안내 문구로 드러냄): 과거 날짜 기록에 간격을 넣으면 "그날의 주행거리"가 아니라 "입력하는 지금의 차량 주행거리"가 기준이 됩니다. 정확히 하려면 당시 주행거리를 적으면 됩니다. 차량 주행거리가 오래됐으면(`odometer_stale`) 기준점도 그만큼 부정확합니다.
+
+### 10-6. 알림 (core/car_alerts.py 확장)
+
+#### 10-6-1. 수집
+
+`car_manager.collect_active_plans(today)` 추가 — 활성 차량의 예약 중 **휴지통 아님 + 미완료** 전부(상태 무관). 항목 형태는 `collect_active_schedules` 와 맞춥니다.
+
+```python
+{
+  "kind": "plan", "plan_id": "...", "car_id": "...", "nickname": "아반떼",
+  "category": "inspection", "label": "정기점검",
+  "due_date": "2026-12-15", "due_km": None,          # due_km = target_odometer_km
+  "remaining_days": 14, "remaining_km": None,
+  "status": "ok",                                     # 10-3-4 의 judge_plan_status
+  "car_odometer_km": 48200, "odometer_updated_at": "2026-11-20", "odometer_stale": False,
+  "key": "plan:7a1c2e3f4b5d|2026-12-15|"
+}
+```
+
+기존 `collect_active_schedules` 항목에는 `"kind": "schedule"` 만 추가합니다(키·나머지 그대로).
+
+`_cycle` 3단계는 `schedules = 기존 + collect_active_plans(today)` 로 합칩니다. 둘 다 같은 `try/except CarStoreCorrupt` 안에서 부르고, 손상이면 정리 없이 끝(기존 규칙).
+
+#### 10-6-2. 레벨과 중복 방지
+
+```python
+_LEVEL = {"upcoming": 1, "d1": 2, "today": 3, "overdue": 4}
+```
+
+- `select_alerts` 로직은 **바꾸지 않습니다**(처음 → 보냄, 레벨 상승 → 보냄, `overdue` 지속 → 7일마다). 기존 예정은 `upcoming`/`overdue` 만 내므로 1→4 의 순서 관계가 그대로라 동작이 같습니다. 상태 파일에는 레벨 **이름**이 저장되므로 기존 파일과 호환됩니다.
+- 결과적으로 예약 하나는 **7일 이내(또는 목표 500km 이내) → 전날 → 당일 → 지남 → 지남 7일마다** 순으로 단계마다 1번씩 울립니다. 단계를 건너뛰어 들어오면(예: 내일 날짜로 오늘 등록) 현재 단계 1번만 울립니다.
+- "당일" 알림은 09:00 이후 첫 회차(1시간 주기)에 갑니다(기존 전송 시간 창).
+- **키** = `plan:<plan_id>|<date>|<target_odometer_km 또는 빈칸>`. 예약 날짜·목표 km 를 고치면 키가 바뀌어 단계가 처음부터 다시 시작됩니다. 완료·삭제되면 활성 목록에서 빠져 기존 `prune_state` 가 키를 지웁니다.
+- 기존 기록 예정 키(`record_id|…`)는 **형식을 바꾸지 않습니다**(바꾸면 운영 중인 상태가 무효가 되어 활성 예정이 한 번씩 다시 울림).
+- 회차 정렬(`_sort_key`)은 레벨 높은 순이므로 `overdue → today → d1 → upcoming` 순으로 표시됩니다.
+
+#### 10-6-3. 메시지
+
+예약 항목의 필드 제목만 다르게(`_field_for` 가 `kind` 로 분기), 본문은 `_item_lines` 재사용(`예정일 … (N일 남음/오늘/N일 지남)`, 목표 km 가 있으면 `예정 …km (현재 …)`):
+
+| status | 필드 제목 |
+|---|---|
+| `upcoming` | `📅 [예약 임박] 아반떼 · 정기점검` |
+| `d1` | `📅 [예약 내일] …` |
+| `today` | `📅 [예약 오늘] …` |
+| `overdue` | `🔴 [예약 지남] …` + 본문 끝에 `완료했다면 대시보드에서 '완료' 처리하세요` |
+
+- 기존 원칙 유지: 차량번호·메모·**장소**·비용 미포함, `allowed_mentions=AllowedMentions.none()`. (장소를 넣을지는 사용자 확인 항목 — 결과 보고 참조. 기본은 미포함.)
+- 임베드 색: 회차에 `overdue` 가 있으면 빨강, 아니면 주황(기존 그대로).
+
+### 10-7. 화면 (api/templates/car.html)
+
+#### 10-7-1. 배치 (차량 상세, 위에서부터)
+
+```
+1) 차량 요약 카드               — 기존
+2) 다가오는 일정 (신규)         — car.plans 날짜 오름차순(서버가 정렬해 줌). 0건이면
+                                  "예약한 일정이 없습니다. '+ 예약'으로 정비·검사 일정을 등록하세요."
+3) 정비 주기 예정 (기존 '다가오는 예정' — 제목만 변경, 동작 그대로)
+4) 관리 기록 목록 (기존)        — 상단 버튼 [+ 기록] [+ 예약] 두 개 (기존 '+ 기록 추가' 대체)
+5) 휴지통 (접힘)                — trash.plans 추가
+```
+
+"요약 카드 아래 맨 위"에 두는 이유: 예약은 사용자가 직접 날짜를 잡은 일이라 주기 예정보다 확실하고 급합니다.
+
+#### 10-7-2. 일정 카드
+
+- 배지: `remaining_days` 로 글자를 만듭니다(브라우저에서 날짜 계산 금지 — 6-6). `>0` → `D-N`, `0` → `D-DAY`, `<0` → `N일 지남`. `status === "overdue"` 인데 `remaining_days >= 0` 이면(목표 km 도달) `목표 km 도달`. 색은 10-3-4 표.
+- 본문: 종류 라벨 · 날짜 · (있으면) 장소 · 예상 비용 · 목표 km(+ `remaining_km` 으로 "N km 남음/초과") · 메모(접어서, `pre-wrap` + `textContent`).
+- 버튼: **[완료]** (10-7-4) · [수정] · [삭제](확인 없이 휴지통 → "휴지통으로 옮겼습니다 [되돌리기]" 토스트 = `restore`).
+
+#### 10-7-3. 예약 추가/수정 폼 — 별도 모달 `plan-modal`, 입력 id 접두사 `pf-`
+
+기록 폼(`rf-*`)에 모드를 섞지 말고 따로 만드십시오(필드·검증이 달라 조건문이 얽힘).
+
+- 날짜(필수, `min` = `data.today`, `max` = `data.plan_date_max`, 기본값 빈칸), 종류(필수), 목표 주행거리(선택, 안내 "비워 둬도 됩니다"), 예상 비용, 장소, 메모.
+- 수정 모드에서 이미 지난 예약이면 `min` 을 그 예약 날짜로 낮춰 폼이 막히지 않게(서버도 같은 값은 통과 — 10-3-2).
+- 서버 `detail` 한글 문구 추가: `past_date` → "오늘 이전 날짜는 예약할 수 없습니다. 지난 일은 '기록'으로 남기세요.", `too_far` → "3년 이내 날짜만 예약할 수 있습니다."
+- 저장 성공 → `load()` 후 토스트 "예약을 추가했습니다 / 수정했습니다".
+
+#### 10-7-4. 완료 처리 — 기존 기록 모달 재사용 (`completing` 모드)
+
+- [완료] → 기록 모달(`record-modal`)을 열되 제목 "예약 완료 → 기록으로", 미리 채움: 날짜 = `data.today`(`max` 는 기존대로 오늘), 종류·장소·메모 = 예약 값, 비용 = 예약의 `expected_cost_krw`(사용자가 실제 금액으로 고침), 당시 주행거리·다음 예정 간격 = 빈칸(기존 "직전 기록 간격 미리 채우기"는 그대로 작동해도 됨).
+- 제출 → `POST /api/car_plans/<id>/complete` (기록 추가 대신). 오류 표시는 기존 `showServerError('rf', r)` 그대로(필드명이 기록과 같음). `409 completed` → "이미 완료된 예약입니다" 후 `load()`.
+- 성공 → 모달 닫기, `load()`, 토스트 **"기록으로 옮겼습니다 [되돌리기]"** → 되돌리기 = `POST …/reopen` → `load()` + "완료를 취소했습니다". `odometer_updated` 토스트는 기존과 같음.
+
+#### 10-7-5. 기록 폼 변경 (10-5 반영)
+
+- 주행거리 간격 클라이언트 검사: **당시 주행거리 빈칸 AND 차량 `odometer_km === null`** 일 때만 오류. 문구 변경: `requires_odometer` → "주행거리 간격을 쓰려면 당시 주행거리나 차량 현재 주행거리가 필요합니다."
+- 당시 주행거리가 빈칸이고 간격을 넣었으면 입력칸 아래 회색 안내: "비워 두면 차량 현재 주행거리(48,200km)를 기준으로 계산합니다."
+- 정비 주기 예정 카드: `schedule.due_km_basis === "car"` 면 "(기준: 입력 당시 차량 주행거리 N km)" 한 줄. `N` 은 `rec.base_odometer_km`.
+
+#### 10-7-6. 기타
+
+- 기록 카드: `from_plan_id` 가 있으면 작은 회색 태그 "예약에서 완료" (선택 구현).
+- 휴지통: `trash.plans` 항목 = "[예약] 날짜 · 종류 · 차량 별명 · N일 후 영구 삭제 [복원]". `409 car_deleted` 문구는 기록과 같음.
+- 차량 삭제 모달 문구: "「{별명}」과 관리 기록 {N}건, 예약 {M}건을 휴지통으로 옮깁니다 …" (`M` = 그 차량 `plans.length`).
+- XSS 규칙(0-4, 6-6) 동일: 예약의 장소·메모도 `textContent` 만.
+- 정비 주기 예정 카드에 "[예약으로 잡기]" 버튼(예정 `due_date`·종류로 예약 폼 미리 채움)은 **선택 구현** — 서버 변경 없음.
+
+### 10-8. API 계약 (예약)
+
+인증·본문 규칙·응답 규약은 4-0 과 완전히 같습니다(`admin_required`, JSON 객체만, 16KB, id 형식 `^[0-9a-f]{12}$` 아니면 404). 라우트는 `api/car_api.py` 의 같은 Blueprint 에 추가합니다.
+
+#### 10-8-1. `GET /api/cars` 응답 추가분
+
+```json
+{
+  "status": "success",
+  "settings": { "upcoming_km": 500, "upcoming_days": 7, "trash_days": 30, "odometer_stale_days": 30,
+                "plan_max_months": 36 },
+  "today": "2026-12-01",
+  "plan_date_max": "2029-12-01",
+  "cars": [
+    {
+      "id": "c81f0a2d93b4", "...": "기존 차량 필드",
+      "records": [
+        { "...": "기존 기록 필드", "base_odometer_km": 48200, "from_plan_id": null,
+          "schedule": { "...": "기존", "due_km_basis": "car" } }
+      ],
+      "plans": [
+        {
+          "id": "7a1c2e3f4b5d", "car_id": "c81f0a2d93b4", "date": "2026-12-15", "category": "inspection",
+          "target_odometer_km": null, "expected_cost_krw": 150000,
+          "place": "블루핸즈 동탄점", "memo": "오전 10시 예약",
+          "completed_at": null, "completed_record_id": null,
+          "created_at": "2026-12-01 10:00:00", "updated_at": "2026-12-01 10:00:00",
+          "remaining_days": 14, "remaining_km": null, "status": "ok"
+        }
+      ]
+    }
+  ],
+  "trash": {
+    "cars":    [ { "...": "기존", "plan_count": 2 } ],
+    "records": [ { "...": "기존", "base_odometer_km": null, "from_plan_id": null } ],
+    "plans":   [ { "...": "예약 필드", "car_nickname": "아반떼", "deleted_at": "...", "purge_at": "..." } ]
+  }
+}
+```
+
+- `cars[].plans`: 휴지통 아님 + **미완료**만, `date` 오름차순 → `created_at` 오름차순.
+- `trash.plans`: 개별로 휴지통에 간 예약 중 차량이 활성인 것, `deleted_at` 내림차순. 기한 지난 항목 제외(기존 규칙). 완료된 예약은 휴지통에 들어갈 수 없으므로 여기 없음.
+- `trash.cars[].plan_count`: 그 차량의 휴지통 아닌 미완료 예약 수.
+
+#### 10-8-2. 쓰기 엔드포인트
+
+| 메서드·경로 | 본문 | 성공 응답 | 실패 reason |
+|---|---|---|---|
+| `POST /api/cars/<car_id>/plans` | 10-2-2 필드 | `{"plan":{…공개 예약…}}` | `invalid_field`, `not_found`, `car_deleted`, `too_many` + 공통 |
+| `PUT /api/car_plans/<plan_id>` | 보낸 키만(부분 수정, 4-3 과 같은 규칙) | `{"plan":{…}}` | `invalid_field`, `not_found`, `deleted`, `car_deleted`, `completed` |
+| `DELETE /api/car_plans/<plan_id>` | 없음 | `{"plan_id":"…","deleted_at":"…","purge_at":"…"}` | `not_found`, `already_deleted`, `car_deleted`, `completed` |
+| `POST /api/car_plans/<plan_id>/restore` | 없음 | `{"plan":{…}}` | `not_found`, `not_deleted`, `car_deleted` |
+| `POST /api/car_plans/<plan_id>/complete` | 기록 본문(10-4-1) | `{"record","plan","car","odometer_updated"}` | `invalid_field`(기록 필드명), `not_found`, `deleted`, `completed`, `car_deleted`, `too_many` |
+| `POST /api/car_plans/<plan_id>/reopen` | 없음 | `{"plan":{…},"trashed_record_id":"…"\|null}` | `not_found`, `not_completed`, `deleted`, `car_deleted` |
+
+공통 실패(모든 행): `401 unauthorized`, `400 invalid_body`, `413 too_large`(본문 받는 POST/PUT), `500 save_failed`, `503 store_corrupt`. 모든 성공 응답에 `"status":"success"`. 화면은 쓰기 후 `GET /api/cars` 를 다시 부릅니다(기존 권장과 같음 — 완료 처리는 기록 대체 규칙에도 영향).
+
+`restore`·`DELETE`·`reopen` 은 본문을 읽지 않습니다(4-4 하단과 같은 근거: 되돌릴 수 있는 동작 + `SameSite=Lax`).
+
+### 10-9. 이번에 하지 않는 것
+
+- 예약 **시각**(시:분) 필드 — 메모에 적음. 시각 단위 알림이 필요해지면 그때 `time` 선택 필드 추가.
+- 반복 예약(매년 보험 등) — 정비 주기는 기존 "다음 예정 간격"이 담당.
+- 기록 카드에서의 완료 취소 버튼, 완료된 예약 목록 — 되돌리기는 토스트만.
+- 예약 → 기록 일괄 완료, 캘린더 보기, 외부 캘린더 연동.
+- 기존 기록 예정 알림에 전날/당일 단계 추가 — 기존 동작 유지(회귀 방지). 원하면 별도 과제.
+
+### 10-10. 테스트 시나리오 (기존 7장 하네스 그대로: 네트워크 차단, 임시 `data/`, 고정 시각)
+
+**`test_car_manager.py` 추가**
+
+| ID | 시나리오 |
+|---|---|
+| T-P1 | **하위 호환**: `plans` 키 없는 운영 형태 파일(기록에 `base_odometer_km`/`from_plan_id` 없음) → 정상 로드, `list_for_api` 가 `plans: []`, 기존 예정 값이 변경 전과 동일. 읽기만으로 파일 바이트 불변. 쓰기 1회 후 기존 차량·기록 필드 값 그대로 + `plans: []` 추가 |
+| T-P2 | `plans` 가 리스트 아님 / 항목에 `id` 없음 → `CarStoreCorrupt`, 원본 바이트 그대로 |
+| T-P3 | 예약 검증: 날짜 빈칸 `required`, 오늘−2일 `past_date`, 오늘−1일 OK, 3년+1일 `too_far`, 정확히 3년 OK, 2026-02-30 `invalid_date`, 종류 없음/hidden, `target_odometer_km` `true`/`"1"`/`-1`, 메모 1001자 |
+| T-P4 | 수정: 날짜가 이미 지난 예약에 같은 `date` + 메모 변경 → 성공. 다른 과거 날짜 → `past_date` |
+| T-P5 | **격리**: 같은 차·같은 supersede 카테고리(엔진오일)에 미래 예약 추가 → 기존 기록 예정이 `superseded` 되지 않음, 차량 주행거리 불변(`target_odometer_km` 가 커도), 기록 목록·기록 개수 상한에 안 섞임 |
+| T-P6 | 예약 상태 경계: remaining_days 8/7/2/1/0/−1 → ok/upcoming/upcoming/d1/today/overdue, 목표 km 501/500/1/0 → ok/upcoming/upcoming/overdue, 날짜 여유 + km 도달 → overdue |
+| T-P7 | 휴지통: 삭제/복원, `already_deleted`, `not_deleted`, 휴지통 예약 수정 `deleted`, 차량 휴지통이면 숨김·개별 복원 `car_deleted`·차량 복원 시 그대로 |
+| T-P8 | 영구삭제: 예약 30일 경과 삭제, 차량 영구삭제 시 그 예약 전부 삭제, 고아 예약 삭제, 완료 예약 `completed_at`+30일 삭제(29일 23시간은 유지). `purge_expired` 반환값은 여전히 2-튜플 |
+| T-P9 | 완료: 기본값 채움(날짜=오늘, 종류·장소·메모=예약), `from_plan_id` 설정, 예약 `completed_at`/`completed_record_id`, 활성 목록에서 사라짐. 완료 기록이 엔진오일이면 옛 기록 예정을 **대체함**, `odometer_km` 이 크면 차량 주행거리 갱신. 미래 날짜 → `future_date`(예약 변화 없음). 다시 완료 → `completed`, 완료 예약 수정/삭제 → `completed` |
+| T-P10 | 완료 취소: 생성 기록이 휴지통으로, 예약 다시 활성, 차량 주행거리 내려가지 않음. 생성 기록을 먼저 지운 뒤 reopen → `trashed_record_id: null` 로 성공. 미완료 reopen → `not_completed` |
+| T-B1 | 기준값: 차량 48,200 · 기록 주행거리 빈칸 · 간격 10,000 → `base_odometer_km` 48,200, `due_km` 58,200, `due_km_basis` `car` |
+| T-B2 | 기준값 유지: 그 뒤 차량 주행거리 49,000 으로 갱신 → 기록 메모만 수정(폼 전체 재전송 형태) → `base_odometer_km` 여전히 48,200 |
+| T-B3 | 기록에 `odometer_km` 을 넣으면 `base_odometer_km` → `null`, `due_km_basis` `record`. 간격 지우면 `null` |
+| T-B4 | 차량·기록 주행거리 둘 다 없음 → `requires_odometer`, 저장 안 됨 |
+| T-B5 | 클라이언트가 `base_odometer_km`/`from_plan_id` 를 보내도 무시 |
+| T-B6 | 대체 순서 불변: 같은 날 두 기록(하나는 기록 주행거리 있음, 하나는 base 만) → `_order_key` 결과가 변경 전과 같음 |
+| (수정) T-C4 | 기존 "`next_interval_km` 인데 odometer 없음 → `requires_odometer`" 는 **차량 주행거리가 없는 차**로 바꿔야 함(지금 테스트는 `odo=1000` 차량이라 새 규칙에서는 성공함 — 의도된 사양 변경) |
+
+**`scripts/test_car_api.py` 추가**
+
+| ID | 시나리오 |
+|---|---|
+| T-PA1 | 미로그인으로 예약 6개 라우트 전부 401, `X-Butler-Token` 만 있으면 401 |
+| T-PA2 | 예약 CRUD·complete·reopen 왕복, 응답 키 집합이 10-8 과 일치, 잘못된 id 형식 404, form Content-Type 400, 16KB 초과 413 |
+| T-PA3 | `GET /api/cars` 에 `plan_date_max`, `settings.plan_max_months`, `cars[].plans`, `trash.plans`, `trash.cars[].plan_count` 존재 |
+| T-PN1 | `select_alerts` 단계: 예약 upcoming → 보냄, 같은 날 재실행 → 안 보냄, d1 → 보냄, today → 보냄, overdue → 보냄, overdue 7일 후 재알림. **기존 T-N1 시나리오 전부 그대로 통과**(레벨 확장 회귀 확인) |
+| T-PN2 | 예약 날짜 변경 → 새 키(`plan:` 접두사) → 다시 upcoming 부터. 완료/삭제 → 키 정리. 기존 `record_id|…` 키가 들어 있는 상태 파일을 그대로 읽어 기존 예정이 다시 울리지 않음 |
+| T-PN3 | `_cycle`: 예약 + 기록 예정이 한 임베드에 섞여 레벨순 정렬, 예약 필드 제목 `📅 [예약 …]`, 장소·메모·차량번호 미포함, `allowed_mentions` none |
+| T-Z | 마지막: 네트워크 호출 0건, 운영 `data/` 해시 전후 동일(기존) |
+
+**회귀**: 기존 `test_car_manager.py`(T-C4 한 줄 수정 외 전부), `scripts/test_car_api.py`, `scripts/test_auth_boundary.py` 통과.
+
+### 10-11. 작업 분할 (서로 기다리지 않게)
+
+계약(10-2 스키마, 10-3-4 상태값, 10-8 API JSON·reason)이 이 문서로 확정됐으므로 두 작업은 **동시에 시작**합니다. 계약을 바꿔야 하면 먼저 오케스트레이터에 알립니다.
+
+**junior-dev (백엔드) — 순서대로, 단계마다 테스트**
+
+1. `core/car_manager.py` 하위 호환 로드(`plans` setdefault, 손상 판정 확장) + T-P1·P2 — **가장 먼저**(운영 파일 보호)
+2. 기준값(10-5): `validate_record` 의 `requires_odometer` 제거 → `_apply_base_odometer` 를 `op` 안으로, `compute_schedule` 기준값·`due_km_basis`, 공개 객체에 새 필드 + T-B1~B6, T-C4 수정
+3. 예약 CRUD·휴지통·`_purge` 확장·`judge_plan_status`·`list_for_api` 추가분 + T-P3~P8
+4. `_insert_record` 추출 → `complete_plan`·`reopen_plan` + T-P9·P10
+5. `api/car_api.py` 라우트 6개 + T-PA1~PA3
+6. `collect_active_plans`, `car_alerts.py` 레벨 확장·`_field_for` 분기·`_cycle` 합치기 + T-PN1~PN3
+7. 문서: `docs/OPERATING_GUIDE.md` 의 "내 차" 부분에 예약·완료 취소(30일)·알림 단계 한 단락, ADR-0014 상태를 Accepted 로 + 관련 커밋 기입
+8. 회귀 테스트 전체
+
+**ui-dev (화면) — 1~4 는 백엔드와 동시에 (10-8-1 예시를 더미 데이터로)**
+
+1. "다가오는 일정" 섹션 + 일정 카드·D-day 배지(10-7-1, 10-7-2), 기존 섹션 제목 "정비 주기 예정"
+2. `[+ 기록] [+ 예약]` 버튼, 예약 모달 `pf-*`(10-7-3), `past_date`/`too_far` 문구
+3. 기록 모달 `completing` 모드 + 되돌리기 토스트(10-7-4)
+4. 기록 폼 주행거리 검사 완화·기준 안내(10-7-5), 휴지통 `trash.plans`, 차량 삭제 문구(10-7-6)
+5. 백엔드 5단계 후 실제 API 연결, 더미 제거
+
+**senior-dev 리뷰 포인트 (구현 후)**
+
+- 예약이 `_superseded_ids`·`_raise_odometer`·`records` 목록·`MAX_RECORDS` 어디에도 들어가지 않는지(T-P5)
+- `_apply_base_odometer` 가 "이미 있으면 유지"를 지키는지(T-B2), 락 안에서 차량 값을 읽는지
+- `complete_plan` 이 `add_record` 와 같은 `_insert_record` 를 쓰는지
+- `_LEVEL` 확장 후 기존 T-N1 전부 통과, 기존 키 형식 불변
+- `car.html` 신규 부분에 `innerHTML`/속성 문자열 데이터 삽입 없음
+
+**배포(사용자 수행, 이번 단계 아님)**: 데이터 파일·sync 제외 목록 변경 없음 → 기존 8-4 절차 그대로(`sync_s9.py` → `pm2 restart butler`). 배포 직후 운영 `cars.json` 은 첫 쓰기 전까지 바이트 그대로입니다.
+
+---
+
 ## 변경 이력
 
 - **QA 반영 (t05)**
   - 시각 기준 통일: 알림 09~21시 창, "오늘" 판정, 30일 만료, `today`/`future_date` 판정이 모두 `car_manager.now_kst()` 한 곳을 쓴다(서버 TZ 무관 한국 시각, `Asia/Seoul`; tzdata 가 없으면 고정 UTC+9). S9(Termux)가 UTC 여도 같은 결과.
   - 차량 PUT 에서 주행거리를 명시해 보내면 값이 같아도 `odometer_updated_at` 을 오늘로 갱신(stale 해제). 기록으로 인한 자동 갱신은 기존대로 "올리기만".
   - 그 외: id 검증 `fullmatch`, 저장 시 `flush`+`fsync`, 버튼 문구 "완료/해제" -> "예정 끝내기".
+- **2차 확장 설계 (t06, 2026-12-01)** — 10장 신설(예약·완료 처리·주행거리 기준값·예약 알림), ADR-0014. 기존 절 변경 표시: 2-1(파일 형태 메모), 2-3(`next_interval_km` 규칙, 새 필드 2개), 3-2(`due_km`), 3-4(`detail` 2개 추가), 4-0(reason 2개 추가), 4-4(`requires_odometer` 조건), 4-5(라우트 6개), 6-3(화면 검사 조건).

@@ -8,6 +8,7 @@
 - **관련 ADR**: [ADR-0011](0011-butler-auth-boundary.md) (인증 경계 — D1 admin 세션 재사용, D9 로그인 시도 제한), [ADR-0004](0004-liquor-purchase-tracker.md) (flat JSON + 원자적 쓰기 선례)
 - **번호 메모**: 0012 는 ADR-0007~0011 에 "VWAP 4단계(전략 재연구) ADR" 용으로 예약돼 있어 이 ADR 은 0013 을 쓴다.
 - **관련 커밋**: `8a1fc87`
+- **후속 ADR**: [ADR-0014](0014-car-plans-separate-array.md) (예약(미래 일정) — 이 ADR 의 휴지통·알림 방식을 재사용·확장)
 
 ---
 

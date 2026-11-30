@@ -50,11 +50,27 @@
         <!-- 2) 차량 요약 카드 -->
         <section id="car-summary" class="bg-white dark:bg-dark-sidebar p-5 rounded-2xl border border-gray-200 dark:border-dark-border shadow-sm" aria-label="차량 정보"></section>
 
-        <!-- 3) 다가오는 예정 -->
+        <!-- 3) 다가오는 일정 (예약, ADR-0014) -->
+        <section class="bg-white dark:bg-dark-sidebar p-5 rounded-2xl border border-gray-200 dark:border-dark-border shadow-sm" aria-labelledby="plans-title">
+            <div class="flex items-center justify-between gap-3 mb-4">
+                <h3 id="plans-title" class="text-lg font-bold flex items-center gap-2">
+                    <i data-lucide="calendar-clock" class="w-5 h-5 text-blue-500"></i>
+                    다가오는 일정
+                    <span id="plan-count" class="text-sm font-medium text-gray-400"></span>
+                </h3>
+                <button type="button" id="btn-add-plan-top" class="inline-flex items-center justify-center gap-1.5 px-4 min-h-[44px] bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold rounded-xl transition-colors">
+                    <i data-lucide="plus" class="w-4 h-4"></i>
+                    예약
+                </button>
+            </div>
+            <div id="plan-list" class="space-y-3"></div>
+        </section>
+
+        <!-- 3-2) 정비 주기 예정 (기존 '다가오는 예정') -->
         <section class="bg-white dark:bg-dark-sidebar p-5 rounded-2xl border border-gray-200 dark:border-dark-border shadow-sm" aria-labelledby="schedule-title">
             <h3 id="schedule-title" class="text-lg font-bold flex items-center gap-2 mb-4">
                 <i data-lucide="bell-ring" class="w-5 h-5 text-orange-500"></i>
-                다가오는 예정
+                정비 주기 예정
             </h3>
             <div id="schedule-list" class="space-y-3"></div>
         </section>
@@ -67,10 +83,16 @@
                     관리 기록
                     <span id="record-count" class="text-sm font-medium text-gray-400"></span>
                 </h3>
-                <button type="button" id="btn-add-record" class="inline-flex items-center justify-center gap-1.5 px-4 min-h-[44px] bg-green-600 hover:bg-green-700 text-white text-sm font-bold rounded-xl transition-colors">
-                    <i data-lucide="plus" class="w-4 h-4"></i>
-                    기록 추가
-                </button>
+                <div class="flex gap-2">
+                    <button type="button" id="btn-add-record" class="inline-flex items-center justify-center gap-1.5 px-4 min-h-[44px] bg-green-600 hover:bg-green-700 text-white text-sm font-bold rounded-xl transition-colors">
+                        <i data-lucide="plus" class="w-4 h-4"></i>
+                        기록
+                    </button>
+                    <button type="button" id="btn-add-plan" class="inline-flex items-center justify-center gap-1.5 px-4 min-h-[44px] bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold rounded-xl transition-colors">
+                        <i data-lucide="plus" class="w-4 h-4"></i>
+                        예약
+                    </button>
+                </div>
             </div>
             <div class="mb-4">
                 <label for="record-filter" class="sr-only">종류 필터</label>
@@ -182,6 +204,7 @@
                         <label for="rf-odometer_km" class="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5">당시 주행거리(km)</label>
                         <input type="number" id="rf-odometer_km" inputmode="numeric" step="1" min="0" class="w-full px-4 py-3 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-base focus:ring-2 focus:ring-blue-500 outline-none">
                         <p id="rf-err-odometer_km" data-err class="hidden text-xs text-red-500 mt-1"></p>
+                        <p id="rf-odo-hint" class="hidden text-[11px] text-gray-400 mt-1"></p>
                     </div>
                     <div>
                         <label for="rf-cost_krw" class="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5">비용(원)</label>
@@ -226,6 +249,66 @@
     </div>
 </div>
 
+<!-- 예약 추가/수정 (주행거리 입력 불필요: 날짜·종류만 필수) -->
+<div id="plan-modal" class="fixed inset-0 z-[110] hidden items-end sm:items-center justify-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="plan-modal-title">
+    <div class="absolute inset-0 bg-black/60 backdrop-blur-sm"></div>
+    <div class="relative bg-white dark:bg-dark-sidebar w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl shadow-2xl border border-gray-200 dark:border-dark-border max-h-[92vh] flex flex-col overflow-hidden">
+        <div class="px-5 pt-5 pb-3 flex items-center justify-between flex-shrink-0">
+            <div class="min-w-0">
+                <h3 id="plan-modal-title" class="text-lg font-bold">예약</h3>
+                <p id="plan-modal-sub" class="text-xs text-gray-400 truncate"></p>
+            </div>
+            <button type="button" data-close="plan-modal" class="p-2 -mr-2 hover:bg-gray-100 dark:hover:bg-dark-card rounded-lg transition-colors" aria-label="닫기">
+                <i data-lucide="x" class="w-5 h-5"></i>
+            </button>
+        </div>
+        <form id="plan-form" novalidate class="flex flex-col min-h-0 flex-1">
+            <div class="px-5 pb-4 space-y-4 overflow-y-auto flex-1">
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label for="pf-date" class="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5">예약 날짜</label>
+                        <input type="date" id="pf-date" class="w-full px-3 py-3 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-base focus:ring-2 focus:ring-blue-500 outline-none">
+                        <p id="pf-err-date" data-err class="hidden text-xs text-red-500 mt-1"></p>
+                    </div>
+                    <div>
+                        <label for="pf-category" class="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5">종류</label>
+                        <select id="pf-category" class="w-full px-3 py-3 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-base focus:ring-2 focus:ring-blue-500 outline-none"></select>
+                        <p id="pf-err-category" data-err class="hidden text-xs text-red-500 mt-1"></p>
+                    </div>
+                </div>
+                <div>
+                    <label for="pf-place" class="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5">장소</label>
+                    <input type="text" id="pf-place" maxlength="50" autocomplete="off" placeholder="예: 블루핸즈 동탄점" class="w-full px-4 py-3 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-base focus:ring-2 focus:ring-blue-500 outline-none">
+                    <p id="pf-err-place" data-err class="hidden text-xs text-red-500 mt-1"></p>
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label for="pf-expected_cost_krw" class="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5">예상 비용(원)</label>
+                        <input type="number" id="pf-expected_cost_krw" inputmode="numeric" step="1" min="0" class="w-full px-4 py-3 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-base focus:ring-2 focus:ring-blue-500 outline-none">
+                        <p id="pf-err-expected_cost_krw" data-err class="hidden text-xs text-red-500 mt-1"></p>
+                    </div>
+                    <div>
+                        <label for="pf-target_odometer_km" class="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5">목표 주행거리(km)</label>
+                        <input type="number" id="pf-target_odometer_km" inputmode="numeric" step="1" min="0" class="w-full px-4 py-3 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-base focus:ring-2 focus:ring-blue-500 outline-none">
+                        <p id="pf-err-target_odometer_km" data-err class="hidden text-xs text-red-500 mt-1"></p>
+                        <p class="text-[11px] text-gray-400 mt-1">비워 둬도 됩니다.</p>
+                    </div>
+                </div>
+                <div>
+                    <label for="pf-memo" class="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5">메모</label>
+                    <textarea id="pf-memo" rows="3" maxlength="1000" placeholder="예: 오전 10시 예약" class="w-full px-4 py-3 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-base focus:ring-2 focus:ring-blue-500 outline-none resize-y"></textarea>
+                    <p id="pf-err-memo" data-err class="hidden text-xs text-red-500 mt-1"></p>
+                </div>
+                <p id="pf-error" data-err class="hidden text-sm text-red-500"></p>
+            </div>
+            <div class="flex-shrink-0 bg-gray-50 dark:bg-dark-card/50 px-5 py-4 flex justify-end gap-3">
+                <button type="button" data-close="plan-modal" class="px-4 min-h-[44px] text-sm font-medium text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors">취소</button>
+                <button type="submit" id="pf-submit" class="px-5 min-h-[44px] bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-bold rounded-xl transition-colors">저장</button>
+            </div>
+        </form>
+    </div>
+</div>
+
 <!-- 차량 삭제 (재인증) -->
 <div id="delcar-modal" class="fixed inset-0 z-[110] hidden items-end sm:items-center justify-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="delcar-title">
     <div class="absolute inset-0 bg-black/60 backdrop-blur-sm"></div>
@@ -263,6 +346,7 @@
     // ============================================================
     const API = '/api/cars';
     const REC_API = '/api/car_records';
+    const PLAN_API = '/api/car_plans';
 
     let data = null;            // 마지막 GET /api/cars 응답
     let selectedCarId = null;
@@ -301,6 +385,14 @@
     function fmtMonthDay(s) {
         const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s || '');
         return m ? (Number(m[2]) + '월 ' + Number(m[3]) + '일') : (s || '');
+    }
+
+    // 'YYYY-MM-DD' 에 n 일을 더한 'YYYY-MM-DD' (UTC 계산, 시간대 영향 없음). 형식이 틀리면 ''.
+    function addDays(s, n) {
+        const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s || '');
+        if (!m) return '';
+        const t = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + n));
+        return t.toISOString().slice(0, 10);
     }
 
     // 두 'YYYY-MM-DD...' 문자열의 일수 차이(b - a). UTC 로만 계산해 시간대 영향이 없다.
@@ -402,8 +494,10 @@
         invalid_date: '존재하지 않는 날짜입니다.',
         future_date: '미래 날짜는 입력할 수 없습니다.',
         unknown_category: '알 수 없는 종류입니다.',
-        requires_odometer: '주행거리 간격을 쓰려면 당시 주행거리가 필요합니다.',
-        not_schedulable: '이 종류는 다음 예정을 설정할 수 없습니다.'
+        requires_odometer: '주행거리 간격을 쓰려면 당시 주행거리나 차량 현재 주행거리가 필요합니다.',
+        not_schedulable: '이 종류는 다음 예정을 설정할 수 없습니다.',
+        past_date: '오늘 이전 날짜는 예약할 수 없습니다. 지난 일은 \'기록\'으로 남기세요.',
+        too_far: '3년 이내 날짜만 예약할 수 있습니다.'
     };
 
     const REASON_TEXT = {
@@ -413,6 +507,8 @@
         too_large: '입력한 내용이 너무 큽니다.',
         not_found: '항목을 찾을 수 없습니다. 이미 영구 삭제되었을 수 있습니다.',
         deleted: '휴지통에 있는 항목은 수정할 수 없습니다. 먼저 복원하세요.',
+        completed: '이미 완료된 예약입니다.',
+        not_completed: '완료되지 않은 예약입니다. 이미 되돌렸을 수 있습니다.',
         car_deleted: '차량이 휴지통에 있습니다. 차량을 먼저 복원하세요.',
         already_deleted: '이미 휴지통에 있는 항목입니다.',
         not_deleted: '휴지통에 없는 항목입니다. 이미 복원되었을 수 있습니다.',
@@ -468,6 +564,7 @@
         if (car) {
             renderTabs(cars);
             renderSummary(car);
+            renderPlans(car);
             renderSchedules(car);
             renderRecords(car);
         }
@@ -591,7 +688,120 @@
         await load();
     }
 
-    // ---- 다가오는 예정 ----
+    // ---- 다가오는 일정 (예약) ----
+    const PLAN_BADGE_CLASS = {
+        overdue: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300',
+        today: 'bg-orange-500 text-white dark:bg-orange-600',
+        d1: 'bg-orange-200 text-orange-800 dark:bg-orange-800/50 dark:text-orange-200',
+        upcoming: 'bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-300',
+        ok: 'bg-gray-200 text-gray-600 dark:bg-gray-700 dark:text-gray-300'
+    };
+
+    // 글자는 서버가 준 remaining_days 로만 만든다(브라우저에서 날짜 계산 안 함).
+    function planBadgeText(p) {
+        const d = p.remaining_days;
+        if (p.status === 'overdue' && (d === null || d === undefined || d >= 0)) return '목표 km 도달';
+        if (d === null || d === undefined) return '';
+        if (d > 0) return 'D-' + d;
+        if (d === 0) return 'D-DAY';
+        return (-d) + '일 지남';
+    }
+
+    function renderPlans(car) {
+        const list = $('plan-list');
+        clear(list);
+        const plans = car.plans || [];
+        $('plan-count').textContent = plans.length ? '(' + plans.length + '건)' : '';
+        if (plans.length === 0) {
+            list.appendChild(h('p', 'text-sm text-gray-400 py-2', '예약한 일정이 없습니다. \'+ 예약\'으로 정비·검사 일정을 등록하세요.'));
+            return;
+        }
+        plans.forEach((p) => list.appendChild(planCard(p, car)));
+    }
+
+    function planCard(p, car) {
+        const row = h('div', 'p-4 rounded-xl border border-gray-100 dark:border-dark-border/60 bg-gray-50/60 dark:bg-dark-card/30');
+
+        const top = h('div', 'flex items-center gap-2 flex-wrap');
+        const bt = planBadgeText(p);
+        if (bt) top.appendChild(h('span', 'px-2 py-0.5 rounded-full text-[11px] font-bold ' + (PLAN_BADGE_CLASS[p.status] || PLAN_BADGE_CLASS.ok), bt));
+        top.appendChild(h('span', 'font-bold break-words min-w-0', catLabel(p.category)));
+        top.appendChild(h('span', 'text-sm text-gray-500 dark:text-gray-400', p.date));
+        row.appendChild(top);
+
+        const facts = [];
+        if (p.place) facts.push(p.place);
+        if (p.expected_cost_krw !== null && p.expected_cost_krw !== undefined) facts.push('예상 ' + fmtWon(p.expected_cost_krw));
+        if (facts.length) row.appendChild(h('p', 'mt-2 text-sm text-gray-600 dark:text-gray-300 break-words', facts.join(' · ')));
+        if (p.target_odometer_km !== null && p.target_odometer_km !== undefined) {
+            let t = '목표 ' + fmtKm(p.target_odometer_km);
+            if (p.remaining_km !== null && p.remaining_km !== undefined) t += ' (' + kmText(p.remaining_km) + ')';
+            row.appendChild(h('p', 'mt-0.5 text-sm text-gray-600 dark:text-gray-300', t));
+        }
+        if (p.memo) {
+            const det = h('details', 'mt-2');
+            det.appendChild(h('summary', 'cursor-pointer text-xs text-gray-500 dark:text-gray-400 truncate min-h-[32px] flex items-center', '메모 · ' + p.memo.split('\n')[0]));
+            det.appendChild(h('p', 'mt-1 text-sm text-gray-700 dark:text-gray-200 whitespace-pre-wrap break-words', p.memo));
+            row.appendChild(det);
+        }
+
+        const acts = h('div', 'mt-3 flex flex-wrap items-center gap-2');
+        const doneBtn = h('button', 'inline-flex items-center gap-1.5 px-4 min-h-[44px] bg-green-600 hover:bg-green-700 text-white text-sm font-bold rounded-xl transition-colors');
+        doneBtn.type = 'button';
+        doneBtn.appendChild(icon('check', 'w-4 h-4'));
+        doneBtn.appendChild(document.createTextNode('완료'));
+        doneBtn.addEventListener('click', () => openRecordForm(car, null, p));
+        const editBtn = h('button', 'inline-flex items-center gap-1.5 px-4 min-h-[44px] bg-white dark:bg-dark-card border border-gray-200 dark:border-dark-border hover:bg-gray-100 dark:hover:bg-dark-border text-sm font-bold rounded-xl transition-colors', '수정');
+        editBtn.type = 'button';
+        editBtn.addEventListener('click', () => openPlanForm(car, p));
+        const delBtn = h('button', 'inline-flex items-center gap-1.5 px-4 min-h-[44px] text-sm font-bold text-gray-500 hover:text-red-500 hover:bg-gray-100 dark:hover:bg-dark-card rounded-xl transition-colors', '삭제');
+        delBtn.type = 'button';
+        delBtn.addEventListener('click', () => deletePlan(p, delBtn));
+        acts.appendChild(doneBtn);
+        acts.appendChild(editBtn);
+        acts.appendChild(delBtn);
+        row.appendChild(acts);
+        return row;
+    }
+
+    async function deletePlan(p, btn) {
+        btn.disabled = true;
+        const r = await api('DELETE', PLAN_API + '/' + encodeURIComponent(p.id));
+        btn.disabled = false;
+        if (!r.ok) {
+            toast(reasonText(r), { error: true });
+            if (r.body && ['already_deleted', 'not_found', 'completed'].indexOf(r.body.reason) >= 0) await load();
+            return;
+        }
+        await load();
+        toast('예약을 휴지통으로 옮겼습니다.', { undo: () => restorePlan(p.id) });
+    }
+
+    async function restorePlan(id, btn) {
+        if (btn) btn.disabled = true;
+        const r = await api('POST', PLAN_API + '/' + encodeURIComponent(id) + '/restore');
+        if (btn) btn.disabled = false;
+        if (!r.ok) {
+            toast(reasonText(r), { error: true });
+            if (r.body && (r.body.reason === 'not_deleted' || r.body.reason === 'not_found')) await load();
+            return;
+        }
+        await load();
+        toast('예약을 복원했습니다.');
+    }
+
+    async function reopenPlan(id) {
+        const r = await api('POST', PLAN_API + '/' + encodeURIComponent(id) + '/reopen');
+        if (!r.ok) {
+            toast(reasonText(r), { error: true });
+            if (r.body && (r.body.reason === 'not_completed' || r.body.reason === 'not_found')) await load();
+            return;
+        }
+        await load();
+        toast('완료를 취소했습니다. 예약이 다시 일정에 나타납니다.');
+    }
+
+    // ---- 정비 주기 예정 ----
     const STATUS_ORDER = { overdue: 0, upcoming: 1, ok: 2, unknown: 3 };
     const STATUS_LABEL = { overdue: '기한 경과', upcoming: '임박', ok: '여유', unknown: '주행거리 필요' };
     const STATUS_CLASS = {
@@ -650,6 +860,9 @@
                 const extra = (s.remaining_km === null || s.remaining_km === undefined)
                     ? ' (차량 주행거리를 입력하면 계산됩니다)' : ' (' + kmText(s.remaining_km) + ')';
                 lines.appendChild(h('p', null, '예정 주행거리 ' + fmtKm(s.due_km) + extra));
+            }
+            if (s.due_km_basis === 'car' && rec.base_odometer_km !== null && rec.base_odometer_km !== undefined) {
+                lines.appendChild(h('p', 'text-xs text-gray-400', '(기준: 입력 당시 차량 주행거리 ' + fmtKm(rec.base_odometer_km) + ')'));
             }
             lines.appendChild(h('p', 'text-xs text-gray-400', '기준 기록: ' + rec.date));
             row.appendChild(lines);
@@ -727,6 +940,9 @@
         titleRow.appendChild(h('span', 'px-2 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300 break-all', catLabel(rec.category)));
         if (rec.schedule && !rec.schedule.active) {
             titleRow.appendChild(h('span', 'px-2 py-0.5 rounded-full text-[11px] font-medium bg-gray-100 text-gray-500 dark:bg-gray-700 dark:text-gray-400', '예정 종료됨'));
+        }
+        if (rec.from_plan_id) {
+            titleRow.appendChild(h('span', 'px-2 py-0.5 rounded-full text-[11px] font-medium bg-gray-100 text-gray-500 dark:bg-gray-700 dark:text-gray-400', '예약에서 완료'));
         }
         left.appendChild(titleRow);
 
@@ -822,10 +1038,11 @@
 
     // ---- 휴지통 ----
     function renderTrash() {
-        const trash = data.trash || { cars: [], records: [] };
+        const trash = data.trash || { cars: [], records: [], plans: [] };
         const cars = trash.cars || [];
         const recs = trash.records || [];
-        const total = cars.length + recs.length;
+        const plans = trash.plans || [];
+        const total = cars.length + recs.length + plans.length;
         show($('trash-panel'), total > 0);
         $('trash-title').textContent = '휴지통 (' + total + ')';
         const body = $('trash-body');
@@ -867,12 +1084,26 @@
             row.appendChild(b);
             return row;
         });
+
+        group('삭제한 예약', plans, (p) => {
+            const row = h('div', 'flex items-center gap-3 p-3 rounded-xl bg-gray-50 dark:bg-dark-card/40');
+            const info = h('div', 'flex-1 min-w-0');
+            const facts = ['[예약]', p.date, catLabel(p.category), p.car_nickname];
+            info.appendChild(h('p', 'font-medium text-sm break-words', facts.filter(Boolean).join(' · ')));
+            info.appendChild(h('p', 'text-xs text-gray-500 dark:text-gray-400', purgeText(p.purge_at)));
+            row.appendChild(info);
+            const b = h('button', 'flex-shrink-0 px-4 min-h-[44px] text-sm font-bold bg-white dark:bg-dark-card border border-gray-200 dark:border-dark-border hover:bg-gray-100 dark:hover:bg-dark-border rounded-xl transition-colors', '복원');
+            b.type = 'button';
+            b.addEventListener('click', () => restorePlan(p.id, b));
+            row.appendChild(b);
+            return row;
+        });
     }
 
     // ============================================================
     // 4. 모달 공통
     // ============================================================
-    const MODAL_ORDER = ['delcar-modal', 'record-modal', 'car-modal'];
+    const MODAL_ORDER = ['delcar-modal', 'record-modal', 'plan-modal', 'car-modal'];
 
     function showDialog(id, focusId) {
         lastFocus = document.activeElement;
@@ -1007,9 +1238,10 @@
     let recordCar = null;
     let recordBusy = false;
     let intervalTouched = false;
+    let completingPlan = null; // 완료 처리 중인 예약 (기록 모달을 completing 모드로 재사용)
 
-    function fillCategorySelect(selected) {
-        const sel = $('rf-category');
+    function fillCategorySelect(selected, selectId) {
+        const sel = $(selectId || 'rf-category');
         clear(sel);
         let found = false;
         (data.categories || []).forEach((c) => {
@@ -1041,37 +1273,66 @@
         show($('rf-prefill-hint'), !!prev);
     }
 
-    function openRecordForm(car, rec) {
+    // 간격(km)을 넣었는데 당시 주행거리가 비었을 때: 차량 현재 주행거리 기준 안내
+    function updateOdoHint() {
+        const hint = $('rf-odo-hint');
+        const odoEmpty = $('rf-odometer_km').value.trim() === '';
+        const kmSet = $('rf-next_interval_km').value.trim() !== '';
+        const carOdo = recordCar ? recordCar.odometer_km : null;
+        if (odoEmpty && kmSet) {
+            hint.textContent = (carOdo !== null && carOdo !== undefined)
+                ? '비워 두면 차량 현재 주행거리(' + fmtKm(carOdo) + ') 기준으로 계산합니다.'
+                : '차량 현재 주행거리가 없습니다. 당시 주행거리를 입력하거나, 차량에 주행거리를 먼저 입력하세요.';
+            show(hint, true);
+        } else {
+            show(hint, false);
+        }
+    }
+
+    // plan 이 주어지면 완료(completing) 모드: 예약 값을 미리 채우고 저장 시 complete API 를 부른다.
+    function openRecordForm(car, rec, plan) {
         recordCar = car;
         recordEditing = rec ? rec.id : null;
+        completingPlan = (!rec && plan) ? plan : null;
         intervalTouched = !!rec;
         clearErrors($('record-form'));
         show($('rf-prefill-hint'), false);
 
-        $('record-modal-title').textContent = rec ? '기록 수정' : '기록 추가';
+        $('record-modal-title').textContent = rec ? '기록 수정' : (completingPlan ? '예약 완료 → 기록으로' : '기록 추가');
         $('record-modal-sub').textContent = car.nickname;
 
         $('rf-date').max = data.today;
         $('rf-date').value = rec ? rec.date : data.today;
-        fillCategorySelect(rec ? rec.category : null);
+        fillCategorySelect(rec ? rec.category : (completingPlan ? completingPlan.category : null));
 
         const num = (v) => (v === null || v === undefined) ? '' : v;
         $('rf-odometer_km').value = rec ? num(rec.odometer_km) : '';
-        $('rf-cost_krw').value = rec ? num(rec.cost_krw) : '';
-        $('rf-place').value = rec ? (rec.place || '') : '';
-        $('rf-memo').value = rec ? (rec.memo || '') : '';
+        if (completingPlan) {
+            $('rf-cost_krw').value = num(completingPlan.expected_cost_krw);
+            $('rf-place').value = completingPlan.place || '';
+            $('rf-memo').value = completingPlan.memo || '';
+        } else {
+            $('rf-cost_krw').value = rec ? num(rec.cost_krw) : '';
+            $('rf-place').value = rec ? (rec.place || '') : '';
+            $('rf-memo').value = rec ? (rec.memo || '') : '';
+        }
         $('rf-next_interval_km').value = rec ? num(rec.next_interval_km) : '';
         $('rf-next_interval_months').value = rec ? num(rec.next_interval_months) : '';
 
         onRecordCategoryChange();
+        updateOdoHint();
         $('rf-submit').disabled = false;
-        showDialog('record-modal', 'rf-date');
+        showDialog('record-modal', completingPlan ? 'rf-odometer_km' : 'rf-date');
     }
 
     $('rf-category').addEventListener('change', onRecordCategoryChange);
     ['rf-next_interval_km', 'rf-next_interval_months'].forEach((id) => {
         $(id).addEventListener('input', () => { intervalTouched = true; show($('rf-prefill-hint'), false); });
     });
+    ['rf-next_interval_km', 'rf-odometer_km'].forEach((id) => {
+        $(id).addEventListener('input', updateOdoHint);
+    });
+    $('rf-category').addEventListener('change', updateOdoHint);
 
     $('record-form').addEventListener('submit', async (e) => {
         e.preventDefault();
@@ -1094,7 +1355,10 @@
         if (schedulable) {
             payload.next_interval_km = readInt('rf', 'next_interval_km', 1, 200000, errors);
             payload.next_interval_months = readInt('rf', 'next_interval_months', 1, 120, errors);
-            if (payload.next_interval_km !== null && payload.odometer_km === null && !errors.next_interval_km) {
+            // 당시 주행거리가 비어도 차량 현재 주행거리가 있으면 통과(서버가 그 값을 기준으로 저장)
+            const carOdo = recordCar.odometer_km;
+            const carHasOdo = carOdo !== null && carOdo !== undefined;
+            if (payload.next_interval_km !== null && payload.odometer_km === null && !carHasOdo && !errors.next_interval_km) {
                 errors.next_interval_km = DETAIL_TEXT.requires_odometer;
             }
         } else if (recordEditing) {
@@ -1105,23 +1369,121 @@
 
         recordBusy = true;
         $('rf-submit').disabled = true;
-        const r = recordEditing
-            ? await api('PUT', REC_API + '/' + encodeURIComponent(recordEditing), payload)
-            : await api('POST', API + '/' + encodeURIComponent(recordCar.id) + '/records', payload);
+        const plan = completingPlan;
+        let r;
+        if (recordEditing) {
+            r = await api('PUT', REC_API + '/' + encodeURIComponent(recordEditing), payload);
+        } else if (plan) {
+            r = await api('POST', PLAN_API + '/' + encodeURIComponent(plan.id) + '/complete', payload);
+        } else {
+            r = await api('POST', API + '/' + encodeURIComponent(recordCar.id) + '/records', payload);
+        }
         recordBusy = false;
         $('rf-submit').disabled = false;
 
         if (!r.ok) {
+            const reason = r.body && r.body.reason;
+            if (plan && ['completed', 'deleted', 'not_found', 'car_deleted'].indexOf(reason) >= 0) {
+                hideDialog('record-modal');
+                toast(reasonText(r), { error: true });
+                await load();
+                return;
+            }
             showServerError('rf', r);
             return;
         }
         const wasEditing = !!recordEditing;
         hideDialog('record-modal');
+        completingPlan = null;
         await load();
-        toast(wasEditing ? '기록을 수정했습니다.' : '기록을 추가했습니다.');
+        if (plan) {
+            const planId = (r.body.plan && r.body.plan.id) || plan.id;
+            toast('기록으로 옮겼습니다.', { undo: () => reopenPlan(planId) });
+        } else {
+            toast(wasEditing ? '기록을 수정했습니다.' : '기록을 추가했습니다.');
+        }
         if (r.body.odometer_updated && r.body.car) {
             toast('현재 주행거리를 ' + fmtKm(r.body.car.odometer_km) + '로 갱신했습니다.');
         }
+    });
+
+    // ============================================================
+    // 6-2. 예약 추가/수정 폼 (pf-*) — 날짜·종류만 필수, 주행거리 불필요
+    // ============================================================
+    let planEditing = null; // 수정 중인 예약 id
+    let planCar = null;
+    let planBusy = false;
+
+    function openPlanForm(car, plan) {
+        planCar = car;
+        planEditing = plan ? plan.id : null;
+        clearErrors($('plan-form'));
+        $('plan-modal-title').textContent = plan ? '예약 수정' : '예약 추가';
+        $('plan-modal-sub').textContent = car.nickname;
+
+        // 날짜 범위: 어제 ~ plan_date_max. 이미 지난 예약을 수정할 때는 그 날짜까지 허용(서버도 같은 값은 통과).
+        let min = addDays(data.today, -1);
+        if (plan && plan.date < min) min = plan.date;
+        $('pf-date').min = min;
+        $('pf-date').max = data.plan_date_max || '';
+        $('pf-date').value = plan ? plan.date : '';
+
+        fillCategorySelect(plan ? plan.category : null, 'pf-category');
+        const num = (v) => (v === null || v === undefined) ? '' : v;
+        $('pf-target_odometer_km').value = plan ? num(plan.target_odometer_km) : '';
+        $('pf-expected_cost_krw').value = plan ? num(plan.expected_cost_krw) : '';
+        $('pf-place').value = plan ? (plan.place || '') : '';
+        $('pf-memo').value = plan ? (plan.memo || '') : '';
+        $('pf-submit').disabled = false;
+        showDialog('plan-modal', 'pf-date');
+    }
+
+    $('plan-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (planBusy || !planCar) return;
+        clearErrors($('plan-form'));
+
+        const errors = {};
+        const payload = {};
+        payload.date = $('pf-date').value;
+        if (!payload.date) {
+            errors.date = '날짜를 입력하세요.';
+        } else if ($('pf-date').min && payload.date < $('pf-date').min) {
+            errors.date = DETAIL_TEXT.past_date;
+        } else if ($('pf-date').max && payload.date > $('pf-date').max) {
+            errors.date = DETAIL_TEXT.too_far;
+        }
+        payload.category = $('pf-category').value;
+        if (!payload.category) errors.category = '종류를 선택하세요.';
+        payload.target_odometer_km = readInt('pf', 'target_odometer_km', 0, 2000000, errors);
+        payload.expected_cost_krw = readInt('pf', 'expected_cost_krw', 0, 100000000, errors);
+        payload.place = $('pf-place').value.trim();
+        payload.memo = $('pf-memo').value;
+        if (applyClientErrors('pf', errors)) return;
+
+        planBusy = true;
+        $('pf-submit').disabled = true;
+        const r = planEditing
+            ? await api('PUT', PLAN_API + '/' + encodeURIComponent(planEditing), payload)
+            : await api('POST', API + '/' + encodeURIComponent(planCar.id) + '/plans', payload);
+        planBusy = false;
+        $('pf-submit').disabled = false;
+
+        if (!r.ok) {
+            const reason = r.body && r.body.reason;
+            if (['completed', 'deleted', 'not_found', 'car_deleted'].indexOf(reason) >= 0) {
+                hideDialog('plan-modal');
+                toast(reasonText(r), { error: true });
+                await load();
+                return;
+            }
+            showServerError('pf', r);
+            return;
+        }
+        const wasEditing = !!planEditing;
+        hideDialog('plan-modal');
+        await load();
+        toast(wasEditing ? '예약을 수정했습니다.' : '예약을 추가했습니다.');
     });
 
     // ============================================================
@@ -1149,7 +1511,8 @@
         stopLockTimer();
         const trashDays = (data.settings && data.settings.trash_days) || 30;
         const n = (car.records || []).length;
-        $('delcar-message').textContent = '「' + car.nickname + '」과 관리 기록 ' + n + '건을 휴지통으로 옮깁니다. '
+        const m = (car.plans || []).length;
+        $('delcar-message').textContent = '「' + car.nickname + '」과 관리 기록 ' + n + '건, 예약 ' + m + '건을 휴지통으로 옮깁니다. '
             + trashDays + '일 안에는 복원할 수 있고, 그 뒤에는 영구 삭제됩니다. 계속하려면 비밀번호를 입력하세요.';
         $('delcar-password').value = '';
         setErr('delcar-error', '');
@@ -1230,8 +1593,14 @@
     $('btn-empty-add-car').addEventListener('click', () => openCarForm(null));
     $('btn-add-record').addEventListener('click', () => {
         const car = currentCar();
-        if (car) openRecordForm(car, null);
+        if (car) openRecordForm(car, null, null);
     });
+    const addPlan = () => {
+        const car = currentCar();
+        if (car) openPlanForm(car, null);
+    };
+    $('btn-add-plan').addEventListener('click', addPlan);
+    $('btn-add-plan-top').addEventListener('click', addPlan);
     $('record-filter').addEventListener('change', () => {
         recordFilter = $('record-filter').value;
         const car = currentCar();
