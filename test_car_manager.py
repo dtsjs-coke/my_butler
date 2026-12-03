@@ -1000,6 +1000,62 @@ def test_p9_p10():
           and [x for x in raw()["plans"] if x["id"] == p4["id"]][0]["completed_at"] is None)
 
 
+def test_p11_restore_relink():
+    print("\nT-P11. reopen 으로 휴지통에 간 기록 복원 → 예약 다시 완료(이중 표시 방지)")
+    fresh()
+    car = mkcar(odo=1000)
+    cid = car["id"]
+
+    def plan_raw(pid):
+        return [x for x in raw()["plans"] if x["id"] == pid][0]
+
+    # 정상: 완료 → reopen → 기록 복원 → 예약이 다시 완료, 목록에 예약 없음
+    p = mkplan(cid, category="tire", date="2026-12-10")
+    rec, _p, _c, _u = cm.complete_plan(p["id"], {}, NOW)
+    cm.reopen_plan(p["id"], NOW)
+    check("T-P11 reopen 직후 예약 활성", plan_in_list(cid, p["id"]) is not None)
+    restored = cm.restore_record(rec["id"], NOW)
+    pr = plan_raw(p["id"])
+    check("T-P11 기록 복원 시 예약이 다시 완료(completed_at/completed_record_id)",
+          restored["id"] == rec["id"] and pr["completed_at"] == "2026-11-27 10:00:00" and pr["completed_record_id"] == rec["id"], pr)
+    check("T-P11 복원 후 예약 목록에서 사라지고 기록만 보임(이중 표시 없음)", plan_in_list(cid, p["id"]) is None
+          and rec["id"] in {r["id"] for r in listing()["cars"][0]["records"]})
+
+    # 예외 1: 예약이 휴지통
+    p2 = mkplan(cid, category="wash", date="2026-12-11")
+    rec2, _p, _c, _u = cm.complete_plan(p2["id"], {}, NOW)
+    cm.reopen_plan(p2["id"], NOW)
+    cm.delete_plan(p2["id"], NOW)
+    cm.restore_record(rec2["id"], NOW)
+    pr2 = plan_raw(p2["id"])
+    check("T-P11 예약이 휴지통이면 기록만 복원(예약은 휴지통·미완료 그대로)", pr2["deleted_at"] is not None
+          and pr2["completed_at"] is None and pr2["completed_record_id"] is None
+          and rec2["id"] in {r["id"] for r in listing()["cars"][0]["records"]})
+
+    # 예외 2: 예약이 이미 다른 기록으로 완료
+    p3 = mkplan(cid, category="inspection", date="2026-12-12")
+    rec3, _p, _c, _u = cm.complete_plan(p3["id"], {}, NOW)
+    cm.reopen_plan(p3["id"], NOW)
+    rec3b, _p, _c, _u = cm.complete_plan(p3["id"], {}, NOW)
+    cm.restore_record(rec3["id"], NOW)
+    pr3 = plan_raw(p3["id"])
+    check("T-P11 이미 다른 기록으로 완료된 예약은 덮어쓰지 않음", pr3["completed_record_id"] == rec3b["id"], pr3)
+
+    # 예외 3: 예약이 없음(영구삭제 상당) / from_plan_id 없는 일반 기록
+    p4 = mkplan(cid, category="engine_oil", date="2026-12-13")
+    rec4, _p, _c, _u = cm.complete_plan(p4["id"], {}, NOW)
+    cm.reopen_plan(p4["id"], NOW)
+    obj = raw()
+    obj["plans"] = [x for x in obj["plans"] if x["id"] != p4["id"]]
+    write_raw(obj)
+    check("T-P11 예약이 없어도 기록 복원은 성공", err_of(cm.restore_record, rec4["id"], NOW) is None)
+    plain, _c, _u = mkrec(cid, date="2026-11-20", category="wash")
+    cm.delete_record(plain["id"], NOW)
+    before_plans = raw()["plans"]
+    cm.restore_record(plain["id"], NOW)
+    check("T-P11 from_plan_id 없는 기록 복원은 예약에 영향 없음", raw()["plans"] == before_plans)
+
+
 def test_b():
     print("\nT-B1~B6. 주행거리 간격 기준값(base_odometer_km)")
     fresh()
@@ -1102,6 +1158,7 @@ def main():
         test_p7()
         test_p8()
         test_p9_p10()
+        test_p11_restore_relink()
         test_b()
         after = _hash_tree(REAL_DATA_DIR) if os.path.isdir(REAL_DATA_DIR) else {}
         check("운영 data/ 해시 전후 동일(cars.json 등 생성 없음)", after == DATA_BEFORE)

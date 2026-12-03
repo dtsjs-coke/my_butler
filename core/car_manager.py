@@ -1021,8 +1021,18 @@ def restore_record(record_id, now=None):
             raise CarError("car_deleted", 409)
         if not rec.get("deleted_at"):
             raise CarError("not_deleted", 409)
+        ts = now_str(now)
         rec["deleted_at"] = None
-        rec["updated_at"] = now_str(now)
+        rec["updated_at"] = ts
+        # 예약 완료 취소(reopen)로 휴지통에 간 기록을 되살리면 예약이 미완료로 남아 이중 표시되므로,
+        # 그 예약이 아직 살아 있고 미완료일 때만 같은 트랜잭션에서 다시 완료로 표시한다(설계 10-4-2).
+        pid = rec.get("from_plan_id")
+        if pid:
+            plan = _find(data["plans"], pid)
+            if plan is not None and not plan.get("deleted_at") and not plan.get("completed_at"):
+                plan["completed_at"] = ts
+                plan["completed_record_id"] = rec["id"]
+                plan["updated_at"] = ts
         return _public_record(rec, car, _superseded_ids(data), now.date())
     return _mutate(now, op)
 
