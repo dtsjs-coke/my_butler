@@ -53,17 +53,26 @@ real_assets_cache = {
 
 
 def restore_active_bots():
-    """서버 기동 시 이전에 가동 중이었던 봇들을 안전하게 자동 복구(재시작)시킵니다."""
+    """서버 기동 시 이전에 가동 중이었던 봇들을 안전하게 자동 복구(재시작)시킵니다.
+
+    (ADR-0016) 자동정지 기록(<mode>_auto_stop)이 남아 있는 봇은 is_running 값과 무관하게 켜지 않습니다.
+    정상이라면 자동정지 때 is_running 도 함께 False 로 저장되므로, 이 검사는 두 값이 어긋난 경우의 안전장치입니다.
+    정지 상태인 봇에는 마지막 자동정지 사유를 대시보드에 표시합니다."""
     try:
         config = VwapConfigManager.load_config()
-        for v_mode in ["VIRTUAL_1", "VIRTUAL_2", "VIRTUAL_3"]:
-            v_idx = v_mode.lower()
-            if config.get(f"{v_idx}_is_running", False):
-                logger.info(f"🔄 [서버 초기화] {v_mode} 봇 자동 복구를 시작합니다...")
-                virtual_bots[v_mode].start()
-        if config.get("real_is_running", False):
-            logger.info("🔄 [서버 초기화] REAL 봇 자동 복구를 시작합니다...")
-            real_bot.start()
+        bots = [(m, virtual_bots[m]) for m in ["VIRTUAL_1", "VIRTUAL_2", "VIRTUAL_3"]] + [("REAL", real_bot)]
+        for mode, bot in bots:
+            prefix = mode.lower()
+            auto_stop = config.get(f"{prefix}_auto_stop")
+            if config.get(f"{prefix}_is_running", False):
+                if auto_stop:
+                    logger.warning(f"⛔ [서버 초기화] {mode} 봇은 자동정지 기록이 있어 자동 복구하지 않습니다: "
+                                   f"{VWAPBot.auto_stop_note(auto_stop) or auto_stop!r}")
+                else:
+                    logger.info(f"🔄 [서버 초기화] {mode} 봇 자동 복구를 시작합니다...")
+                    bot.start()
+            if auto_stop:
+                bot.restore_stop_note(auto_stop)
     except Exception as e:
         logger.error(f"❌ [서버 초기화] 봇 자동 복구 실패: {e}")
 
@@ -573,8 +582,8 @@ def api_config():
                             "message": "새 비밀번호 형식이 올바르지 않습니다(문자열, 1024자 이하)."}), 400
         updated_config["admin_password_hash"] = new_hash
 
-    # 영구 저장
-    VwapConfigManager.save_config(updated_config)
+    # 영구 저장 (ADR-0016: 실행 상태 키는 파일의 최신 값을 유지 — 저장 도중 봇이 자동정지해도 덮어쓰지 않음)
+    VwapConfigManager.save_config(updated_config, preserve_run_state=True)
     return jsonify({"status": "success", "message": "설정이 성공적으로 저장되었습니다."})
 
 
@@ -595,21 +604,19 @@ def api_control():
     else:
         return jsonify({"status": "failed", "reason": "invalid_mode"}), 400
     
+    # (ADR-0016) 실행 상태는 이 봇의 두 키(<mode>_is_running, <mode>_auto_stop)만 원자적으로 저장합니다.
+    # 사용자가 START/STOP 을 누르면 이전 자동정지 기록은 지웁니다(사유를 확인하고 직접 조작한 것으로 봄).
     if action == 'start':
         success = target_bot.start()
-        if success:
-            config = VwapConfigManager.load_config()
-            config[f"{mode.lower()}_is_running"] = True
-            VwapConfigManager.save_config(config)
+        if success and not VwapConfigManager.set_run_state(mode, True, auto_stop=None):
+            logger.error(f"[{mode}] 가동 상태 저장 실패 — 서버 재시작 시 자동 복구되지 않을 수 있습니다.")
         msg = f"{mode} 트레이딩 봇이 작동하기 시작했습니다." if success else f"{mode} 봇이 이미 실행 중입니다."
         return jsonify({"status": "success" if success else "failed", "message": msg})
 
     elif action == 'stop':
         success = target_bot.stop()
-        if success:
-            config = VwapConfigManager.load_config()
-            config[f"{mode.lower()}_is_running"] = False
-            VwapConfigManager.save_config(config)
+        if success and not VwapConfigManager.set_run_state(mode, False, auto_stop=None):
+            logger.error(f"[{mode}] 정지 상태 저장 실패 — 서버 재시작 시 봇이 다시 켜질 수 있습니다.")
         msg = f"{mode} 트레이딩 봇이 중지되었습니다." if success else f"{mode} 봇이 실행 중이 아닙니다."
         return jsonify({"status": "success" if success else "failed", "message": msg})
         

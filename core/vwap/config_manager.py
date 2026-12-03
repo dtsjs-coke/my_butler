@@ -21,6 +21,21 @@ SENSITIVE_KEYS = ["toss_client_secret", "toss_account_seq"]
 # 설정 파일 쓰기 직렬화(Flask 요청 스레드 + 봇 스레드). RLock: update_admin_password_hash 가 잡은 채로 다시 쓴다.
 _config_write_lock = threading.RLock()
 
+# (ADR-0016) 실행 상태(가동 여부 + 자동정지 기록)를 영속하는 봇 모드. 섀도우(VIRTUAL_SHADOW)는 대상이 아닙니다.
+RUN_STATE_MODES = ("REAL", "VIRTUAL_1", "VIRTUAL_2", "VIRTUAL_3")
+
+
+def run_state_keys(mode: str) -> tuple:
+    """(ADR-0016) 해당 모드의 (가동 플래그 키, 자동정지 기록 키). 허용되지 않은 모드면 ValueError."""
+    m = mode.upper() if isinstance(mode, str) else ""
+    if m not in RUN_STATE_MODES:
+        raise ValueError(f"실행 상태를 저장하지 않는 mode: {str(mode)[:40]!r}")
+    p = m.lower()
+    return f"{p}_is_running", f"{p}_auto_stop"
+
+
+ALL_RUN_STATE_KEYS = tuple(k for m in RUN_STATE_MODES for k in run_state_keys(m))
+
 # 거래기록 파일명(vwap_trades_<mode>.json)에 들어가는 mode 는 영문·숫자·밑줄만 허용(경로 조작 방지, 심층 방어).
 _SAFE_TRADES_MODE_RE = re.compile(r"[A-Za-z0-9_]{1,32}")
 
@@ -132,6 +147,7 @@ class VwapConfigManager:
             "virtual_1_use_vwap_band": False,
             "virtual_1_vwap_band_sigma": 2.0,
             "virtual_1_is_running": False,
+            "virtual_1_auto_stop": None,         # (ADR-0016) 자동정지 기록 {reason_code, text, at} — 있으면 재시작 시 자동 복구 안 함
 
             # 가상 거래 2(VIRTUAL_2) 파라미터
             "virtual_2_ticker": "TSLA",
@@ -154,6 +170,7 @@ class VwapConfigManager:
             "virtual_2_use_vwap_band": False,
             "virtual_2_vwap_band_sigma": 2.0,
             "virtual_2_is_running": False,
+            "virtual_2_auto_stop": None,         # (ADR-0016) 자동정지 기록 {reason_code, text, at} — 있으면 재시작 시 자동 복구 안 함
 
             # 가상 거래 3(VIRTUAL_3) 파라미터
             "virtual_3_ticker": "NVDA",
@@ -176,6 +193,7 @@ class VwapConfigManager:
             "virtual_3_use_vwap_band": False,
             "virtual_3_vwap_band_sigma": 2.0,
             "virtual_3_is_running": False,
+            "virtual_3_auto_stop": None,         # (ADR-0016) 자동정지 기록 {reason_code, text, at} — 있으면 재시작 시 자동 복구 안 함
 
             # 실제 거래(REAL) 파라미터
             "real_ticker": "AAPL",
@@ -198,6 +216,7 @@ class VwapConfigManager:
             "real_use_vwap_band": False,
             "real_vwap_band_sigma": 2.0,
             "real_is_running": False,
+            "real_auto_stop": None,         # (ADR-0016) 자동정지 기록 {reason_code, text, at} — 있으면 재시작 시 자동 복구 안 함
 
             # Discord 알림 (관측성) — 실거래는 기본 ON, 가상봇(1~3 공통)은 기본 OFF
             "real_discord_notify": True,
@@ -319,8 +338,12 @@ class VwapConfigManager:
                                  ".env VWAP_ADMIN_PASSWORD 설정 후 재시작")
 
     @classmethod
-    def save_config(cls, config_data: dict):
-        """설정을 암호화하여 vwap_config.json 파일에 저장합니다."""
+    def save_config(cls, config_data: dict, preserve_run_state: bool = False):
+        """설정을 암호화하여 vwap_config.json 파일에 저장합니다.
+
+        preserve_run_state=True (ADR-0016): 대시보드 '설정 저장'처럼 실행 상태와 무관한 저장에서 사용.
+        저장 직전에(쓰기 락 안에서) 파일에 있는 가동 플래그·자동정지 기록을 그대로 다시 씁니다.
+        읽어 둔 지 오래된 설정 사본이, 그 사이 봇 스레드가 기록한 자동정지(is_running=False)를 덮어쓰지 않게 하기 위함입니다."""
         save_data = config_data.copy()
 
         # 민감 데이터 암호화
@@ -344,9 +367,69 @@ class VwapConfigManager:
 
         # 패스워드 해시는 파일에 굳이 안 써도 되나, 대시보드 저장 시 유지
         try:
-            _write_json_atomic(CONFIG_PATH, save_data)
+            with _config_write_lock:
+                if preserve_run_state:
+                    try:
+                        on_disk = cls._read_config_file()
+                    except Exception:
+                        on_disk = None  # 손상 파일: 보존할 상태가 없으므로 기존처럼 그대로 저장
+                    if isinstance(on_disk, dict):
+                        for key in ALL_RUN_STATE_KEYS:
+                            if key in on_disk:
+                                save_data[key] = on_disk[key]
+                _write_json_atomic(CONFIG_PATH, save_data)
         except Exception as e:
             print(f"[ConfigManager] Failed to save config: {e}")
+
+    @staticmethod
+    def _read_config_file():
+        """vwap_config.json 원본 JSON. 파일이 없으면 None, 읽기/파싱 실패 시 예외."""
+        if not os.path.exists(CONFIG_PATH):
+            return None
+        with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+            return json.load(f)
+
+    @classmethod
+    def set_run_state(cls, mode: str, running: bool, auto_stop: dict = None) -> bool:
+        """(ADR-0016) 봇 한 개의 실행 상태(<mode>_is_running, <mode>_auto_stop)만 원자적으로 저장합니다.
+
+        - 대시보드 START/STOP(api_control)과 봇 스레드의 자동정지가 함께 씁니다. 쓰기 락 안에서
+          파일 원본 JSON 을 읽어 이 두 키만 바꾸므로, 다른 설정·다른 봇의 상태를 건드리지 않습니다
+          (load_config 결과를 통째로 저장하면 .env 값이 섞이고, 손상 파일이면 기본값으로 덮어쓸 수 있음).
+        - auto_stop: 자동정지 기록 {"reason_code", "text", "at"} 또는 None(기록 지움 — 사용자 START/STOP).
+        - 파일이 없으면 load_config 기본값에 반영해 새로 만듭니다(기존 api_control 동작과 동일).
+        - 파일을 읽지 못하면(손상·권한) 아무것도 쓰지 않고 False.
+        Returns: 저장 성공 여부 (허용되지 않은 mode 면 False)
+        """
+        try:
+            run_key, stop_key = run_state_keys(mode)
+        except ValueError as e:
+            print(f"[ConfigManager] {e}")
+            return False
+        record = dict(auto_stop) if isinstance(auto_stop, dict) else None
+        with _config_write_lock:
+            try:
+                file_config = cls._read_config_file()
+            except Exception as e:
+                print(f"[ConfigManager] 실행 상태 저장 생략(설정 파일 읽기 실패): {type(e).__name__}: {e}")
+                return False
+            if file_config is None:
+                cfg = cls.load_config()
+                cfg[run_key] = bool(running)
+                cfg[stop_key] = record
+                cls.save_config(cfg)
+                return os.path.exists(CONFIG_PATH)
+            if not isinstance(file_config, dict):
+                print("[ConfigManager] 실행 상태 저장 생략(설정 파일 최상위가 객체가 아님)")
+                return False
+            file_config[run_key] = bool(running)
+            file_config[stop_key] = record
+            try:
+                _write_json_atomic(CONFIG_PATH, file_config)
+                return True
+            except Exception as e:
+                print(f"[ConfigManager] 실행 상태 저장 실패: {type(e).__name__}: {e}")
+                return False
 
     @classmethod
     def update_admin_password_hash(cls, new_hash: str, expected_old: str) -> bool:

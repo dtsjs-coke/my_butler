@@ -288,6 +288,45 @@ class VWAPBot:
         return True
 
     # ------------------------------------------------------------------
+    # (ADR-0016) 자동정지의 영속화 — 봇이 스스로 멈추면 서버를 재시작해도 다시 켜지지 않게
+    # ------------------------------------------------------------------
+    def _persist_auto_stop(self, reason_code: str, text: str) -> bool:
+        """설정 파일에 <mode>_is_running=False 와 자동정지 기록을 남깁니다(재시작 시 자동 복구 차단).
+        자동정지를 결정한 직후, 청산 주문보다 먼저 호출합니다 — 청산 도중 프로세스가 죽어도 재시작 때 다시 켜지지 않게.
+        실패해도 예외를 내지 않고 CRITICAL 로 알립니다(정지 자체는 그대로 진행)."""
+        record = {"reason_code": reason_code, "text": text,
+                  "at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+        try:
+            ok = VwapConfigManager.set_run_state(self.mode, False, auto_stop=record)
+        except Exception as e:
+            ok = False
+            self.logger.error(f"자동정지 상태 저장 중 예외: {e!r}")
+        if ok:
+            self.logger.info(f"💾 [{self.mode} 봇] 자동정지 상태를 저장했습니다 — 서버를 재시작해도 자동으로 다시 켜지지 않습니다.")
+        else:
+            self.logger.critical(f"🚨 [{self.mode} 봇] 자동정지 상태를 설정 파일에 저장하지 못했습니다! "
+                                 f"서버 재시작 시 봇이 다시 켜질 수 있으니 대시보드에서 STOP 상태를 확인하세요.")
+            self._emit("CRITICAL", "critical", reason_code,
+                       f"{self.mode} 자동정지 상태 저장 실패 — 재시작 시 자동 재개될 수 있음, 대시보드 확인 필요",
+                       {"by": "auto_stop_persist"})
+        return ok
+
+    @staticmethod
+    def auto_stop_note(record) -> str:
+        """설정 파일의 자동정지 기록 → 대시보드 정지 사유 문구. 기록이 없거나 형식이 다르면 빈 문자열."""
+        if not isinstance(record, dict):
+            return ""
+        at = str(record.get("at") or "시각 미상")
+        text = str(record.get("text") or record.get("reason_code") or "사유 미상")
+        return f"자동 정지됨({at}): {text} — 사유를 확인한 뒤 START 를 눌러야 다시 가동됩니다."
+
+    def restore_stop_note(self, record) -> None:
+        """(서버 기동 시) 정지 상태인 봇에 마지막 자동정지 사유를 표시합니다. 가동 중이면 무시."""
+        note = self.auto_stop_note(record)
+        if note and not self.running:
+            self._stop_note = note
+
+    # ------------------------------------------------------------------
     # 관측성: 이벤트 로그 / Discord 알림 / 판단 사유 (매매 동작에는 영향 없음, 모든 예외 내부 처리)
     # ------------------------------------------------------------------
     def _refresh_notify_flag(self, config: dict = None):
@@ -1477,6 +1516,9 @@ class VWAPBot:
                                                  baseline=round(self.daily_baseline_asset, 2),
                                                  total_asset=round(total_asset, 2), equity_basis=equity_basis,
                                                  qty=float(qty), open_orders=len(open_orders)))
+                    # (ADR-0016) 청산보다 먼저 영속 플래그를 내린다. 재시작하면 손실 기준자산이 새로 잡혀(손실률 0%)
+                    # 한도가 사실상 초기화되므로, 자동 복구를 허용하면 손실 한도가 무력화된다.
+                    self._persist_auto_stop("DAILY_LOSS_STOP", panic_text)
 
                     if self._is_virtual(mode):
                         # 미체결 가상 주문 전체 취소 후 가상 강제청산

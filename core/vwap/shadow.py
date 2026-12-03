@@ -160,6 +160,10 @@ class ShadowBot(VWAPBot):
         self._notify_enabled = False
         return False
 
+    def _persist_auto_stop(self, reason_code: str, text: str) -> bool:
+        """(ADR-0016) 섀도우의 자체 손실한도 정지는 운영 설정 파일에 쓰지 않습니다(러너가 세션 단위로 쉼 처리)."""
+        return True
+
     def set_config(self, real_cfg: dict):
         self._shadow_config = build_shadow_config(real_cfg)
 
