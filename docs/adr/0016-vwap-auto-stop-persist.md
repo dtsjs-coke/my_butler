@@ -10,7 +10,7 @@
   - `core/vwap/shadow.py`: `ShadowBot._persist_auto_stop` 무동작 재정의
   - `api/vwap_api.py`: `restore_active_bots`, `api_control`(START/STOP), `api_config` POST 저장
   - `scripts/test_vwap_auto_stop_persist.py`: 신규
-- **관련 커밋**: (미커밋)
+- **관련 커밋**: `82a7610`
 - **번호 메모**: 0012는 VWAP 4단계(전략 재연구) 예약, 0015는 카드 관리가 사용 중이라 0016을 쓴다.
 
 ---
