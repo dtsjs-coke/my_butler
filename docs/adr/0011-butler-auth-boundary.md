@@ -271,3 +271,11 @@ D3 표의 "비공개 페이지" 와 "대시보드 API" 행 중 아래를 대체�
 - `vwap_login()` 은 수정하지 않았다(두 경로가 같은 흐름을 따로 갖지만 테스트 T-A7 이 예산 공유를 확인한다).
 - 상세: [ADR-0013](0013-car-manager-trash-reauth-alerts.md), 테스트: `scripts/test_car_api.py` T-A1~A10.
 
+
+
+### 정정 메모 P7 (2026-12-03, 카드 관리 탭 추가 — 본문·P1~P6 는 수정하지 않음)
+
+- 추가: `/card` 페이지와 `/api/cards*`·`/api/card_*` 는 **전부 비공개**(admin 세션 필요, D3 의 "앞으로 추가되는 페이지의 기본값 = 비공개" 그대로). 페이지는 `page_login_required`, API 는 `vwap_api.admin_required` 이며 **API 토큰(`X-Butler-Token`)으로는 접근할 수 없다**. 카드 끝 4자리·만료월·업로드 문서 텍스트가 들어 있고, Gemini 호출에 비용이 들기 때문이다.
+- 비밀번호 판정을 받는 경로가 하나 더 늘었다: 카드 삭제 재확인 `POST /api/cards/<id>/delete`. P6 의 차량 삭제와 **같은 `api.vwap_api.login_throttle` 인스턴스**를 같은 키·같은 예외 규칙으로 쓴다(`api/reauth.py` 재사용, 수정 없음). 그래서 D9 의 한도는 "비밀번호 판정을 받는 모든 경로의 합(로그인 + 차량 삭제 + 카드 삭제)"에 걸리고, 카드 삭제 모달에서 5번 틀리면 로그인 화면도 15분 잠긴다. 틀리면 `403 invalid_password`(401 아님), 잠기면 `429 too_many_attempts` + `retry_after`.
+- 요청 본문에 `password` 키가 허용되는 곳은 이 재인증 경로뿐이다. 카드·혜택·확정·질문 요청에 `password`·`card_number`·`cvc`·`cvv`·`pin` 등이 오면 조용히 무시하지 않고 `400 forbidden_field`.
+- 상세: [ADR-0015](0015-card-manager-grounded-search-text-rag.md), 테스트: `scripts/test_card_api.py` T-A1~A14.

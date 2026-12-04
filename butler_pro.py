@@ -33,6 +33,7 @@ from core.ktx.manager import ktx_reservation_loop, KTXMainMenuView
 from core.subscription.manager import start_subscription_tasks
 from core.smartthings.battery_guard import start_battery_guard
 from core.car_alerts import start_car_alerts
+from core.card_alerts import start_card_alerts
 from api.flask_app import run_flask
 from utils.system_status import get_system_status_embed, get_battery_short_report
 from core.srt import service as srt_service
@@ -75,6 +76,9 @@ async def on_ready():
 
         # 내 차 점검 알림 (CAR_CHANNEL_ID=0 이면 꺼짐). 설계: docs/car_manager_design.md 5장
         start_car_alerts(client)
+
+        # 카드 만료 알림 (CARD_CHANNEL_ID=0 이면 꺼짐, 기본은 자동차점검 채널 공유). 설계: docs/card_manager_design.md 12장
+        start_card_alerts(client)
 
         # Flask 서버 별도 쓰레드 실행
         threading.Thread(target=run_flask, args=(client,), daemon=True).start()

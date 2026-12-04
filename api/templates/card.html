@@ -1,0 +1,2157 @@
+{% extends 'base.html' %}
+
+{% block page_title %}카드{% endblock %}
+
+{% block content %}
+<!--
+  카드 관리 화면 (설계 문서 9장, ADR-0015). 틀은 car.html 과 같다.
+  - 로그인(admin 세션) 필요. 데이터·토큰은 템플릿에 넣지 않고 GET /api/cards 로만 받는다.
+  - XSS 규칙: 서버 값·AI 출력(혜택, 조사 요약, 문서 글, 답변)은 textContent / value / createElement 로만 DOM 에 넣는다.
+    HTML 문자열을 파싱하는 DOM API 는 이 파일에서 쓰지 않는다. 이벤트도 addEventListener 로만 붙인다.
+  - 외부 링크는 https:// 로 시작할 때만 a 태그(rel noopener noreferrer). 마크다운 렌더러 없음.
+  - Google 검색 추천 HTML 은 sandbox iframe 의 srcdoc 속성으로만 넣는다(allow-scripts, allow-same-origin 없음).
+  - 카드 전체 번호·CVC·비밀번호 입력칸은 없다. 끝 4자리 칸은 autocomplete=off, cc-* 이름 미사용.
+  - 브라우저 기본 확인/입력/알림 창 금지: 확인은 화면 내 모달, 알림은 토스트.
+-->
+<div class="space-y-6" id="card-app">
+
+    <!-- 오류 배너 -->
+    <div id="card-error-banner" class="hidden bg-amber-50 dark:bg-amber-900/20 border border-amber-300 dark:border-amber-800/40 text-amber-700 dark:text-amber-300 text-sm px-4 py-3 rounded-xl flex items-start gap-2" role="alert">
+        <i data-lucide="alert-triangle" class="w-4 h-4 flex-shrink-0 mt-0.5"></i>
+        <span id="card-error-message" class="flex-1 break-words min-w-0"></span>
+        <button type="button" id="card-retry-btn" class="flex-shrink-0 px-3 py-1 text-xs font-bold rounded-lg bg-amber-200/60 dark:bg-amber-800/40 hover:bg-amber-200 dark:hover:bg-amber-800/70 transition-colors">다시 시도</button>
+    </div>
+
+    <p id="card-loading" class="text-sm text-gray-400">불러오는 중...</p>
+
+    <!-- ============ 목록 화면 ============ -->
+    <div id="view-list" class="hidden space-y-6">
+
+        <!-- 1) 전체 카드 질문창 -->
+        <section id="ask-all" class="hidden bg-white dark:bg-dark-sidebar p-5 rounded-2xl border border-gray-200 dark:border-dark-border shadow-sm" aria-label="어디서 뭘 쓸까"></section>
+
+        <!-- 2) 카드 목록 -->
+        <section class="bg-white dark:bg-dark-sidebar p-5 rounded-2xl border border-gray-200 dark:border-dark-border shadow-sm" aria-labelledby="cards-title">
+            <div class="flex items-center justify-between gap-3 mb-4">
+                <h3 id="cards-title" class="text-lg font-bold flex items-center gap-2 min-w-0">
+                    <i data-lucide="credit-card" class="w-5 h-5 text-blue-500 flex-shrink-0"></i>
+                    내 카드
+                    <span id="card-count" class="text-sm font-medium text-gray-400"></span>
+                </h3>
+                <button type="button" id="btn-add-card" class="flex-shrink-0 inline-flex items-center justify-center gap-1.5 px-4 min-h-[44px] bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold rounded-xl transition-colors">
+                    <i data-lucide="plus" class="w-4 h-4"></i>
+                    카드 추가
+                </button>
+            </div>
+            <div id="card-tiles" class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
+            <div id="card-empty" class="hidden text-center py-6">
+                <div class="mx-auto w-14 h-14 rounded-2xl bg-blue-50 dark:bg-blue-900/20 flex items-center justify-center text-blue-500 mb-4">
+                    <i data-lucide="credit-card" class="w-7 h-7"></i>
+                </div>
+                <h3 class="text-lg font-bold mb-1">등록된 카드가 없습니다</h3>
+                <p class="text-sm text-gray-500 dark:text-gray-400 mb-5">카드사와 카드명을 입력하면 혜택을 찾아 저장하고, 만료일을 관리할 수 있습니다.</p>
+                <button type="button" id="btn-empty-add-card" class="inline-flex items-center justify-center gap-1.5 px-5 min-h-[44px] bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold rounded-xl transition-colors">
+                    <i data-lucide="plus" class="w-4 h-4"></i>
+                    카드 추가
+                </button>
+            </div>
+        </section>
+    </div>
+
+    <!-- ============ 카드 상세 화면 (모바일: 목록을 대신하는 전체 화면 패널) ============ -->
+    <div id="view-detail" class="hidden space-y-5">
+        <button type="button" id="btn-back" class="inline-flex items-center gap-1.5 px-3 min-h-[44px] -ml-3 text-sm font-bold text-gray-500 hover:text-blue-500 rounded-xl transition-colors">
+            <i data-lucide="arrow-left" class="w-4 h-4"></i>
+            카드 목록
+        </button>
+
+        <section id="card-head" class="bg-white dark:bg-dark-sidebar p-5 rounded-2xl border border-gray-200 dark:border-dark-border shadow-sm" aria-label="카드 정보"></section>
+
+        <div id="tabbar" class="grid grid-cols-3 gap-2" role="tablist" aria-label="카드 상세">
+            <button type="button" id="tabbtn-benefits" data-tab="benefits" role="tab" class="px-2 min-h-[44px] rounded-xl text-sm font-bold transition-colors"></button>
+            <button type="button" id="tabbtn-docs" data-tab="docs" role="tab" class="px-2 min-h-[44px] rounded-xl text-sm font-bold transition-colors"></button>
+            <button type="button" id="tabbtn-ask" data-tab="ask" role="tab" class="px-2 min-h-[44px] rounded-xl text-sm font-bold transition-colors"></button>
+        </div>
+
+        <!-- 탭 a) 혜택 -->
+        <section id="tab-benefits" class="hidden bg-white dark:bg-dark-sidebar p-5 rounded-2xl border border-gray-200 dark:border-dark-border shadow-sm space-y-4" aria-label="혜택"></section>
+
+        <!-- 탭 b) 문서 -->
+        <section id="tab-docs" class="hidden bg-white dark:bg-dark-sidebar p-5 rounded-2xl border border-gray-200 dark:border-dark-border shadow-sm space-y-4" aria-label="문서">
+            <div class="p-4 rounded-xl bg-gray-50 dark:bg-dark-card/50 border border-gray-100 dark:border-dark-border/50 space-y-3">
+                <p class="text-sm font-bold">상품설명서 올리기</p>
+                <p class="text-sm text-amber-700 dark:text-amber-300">이용내역서·명세서 대신 상품설명서를 올리세요(무료 등급은 입력이 Google 제품 개선에 쓰임).</p>
+                <p class="text-xs text-gray-500 dark:text-gray-400">PDF 또는 TXT · 10MB 이하 · 원본은 보관하지 않고 글자만 추출합니다 · 카드번호로 보이는 숫자는 가립니다 · 스캔(이미지) PDF는 읽지 못합니다.</p>
+                <div class="flex flex-col sm:flex-row gap-2">
+                    <input type="file" id="doc-file" accept=".pdf,.txt,application/pdf,text/plain" class="flex-1 min-w-0 w-full text-sm text-gray-600 dark:text-gray-300 file:mr-3 file:px-4 file:min-h-[44px] file:border-0 file:rounded-xl file:bg-gray-200 dark:file:bg-dark-border file:text-sm file:font-bold file:cursor-pointer">
+                    <button type="button" id="doc-upload-btn" class="flex-shrink-0 inline-flex items-center justify-center gap-1.5 px-4 min-h-[44px] bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-bold rounded-xl transition-colors">
+                        <i data-lucide="upload" class="w-4 h-4"></i>
+                        업로드
+                    </button>
+                </div>
+                <div id="doc-upload-progress" class="hidden flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
+                    <span class="inline-block w-4 h-4 border-2 border-blue-500 border-t-transparent rounded-full animate-spin"></span>
+                    <span>올리고 글자를 뽑는 중… (PDF는 시간이 걸릴 수 있습니다)</span>
+                </div>
+                <p id="doc-upload-msg" role="alert" class="hidden text-sm break-words"></p>
+            </div>
+            <div id="doc-ai-progress"></div>
+            <div id="doc-list" class="space-y-3"></div>
+        </section>
+
+        <!-- 탭 c) 질문 -->
+        <section id="tab-ask" class="hidden bg-white dark:bg-dark-sidebar p-5 rounded-2xl border border-gray-200 dark:border-dark-border shadow-sm" aria-label="질문"></section>
+    </div>
+
+    <!-- 휴지통 (접힘) -->
+    <details id="trash-panel" class="hidden bg-white dark:bg-dark-sidebar rounded-2xl border border-gray-200 dark:border-dark-border shadow-sm overflow-hidden group">
+        <summary class="p-5 cursor-pointer list-none flex items-center justify-between min-h-[44px]">
+            <h3 class="text-lg font-bold flex items-center gap-2">
+                <i data-lucide="trash-2" class="w-5 h-5 text-gray-400"></i>
+                <span id="trash-title">휴지통</span>
+            </h3>
+            <i data-lucide="chevron-down" class="w-5 h-5 text-gray-400 transition-transform group-open:rotate-180"></i>
+        </summary>
+        <div class="px-5 pb-5 pt-4 border-t border-gray-100 dark:border-dark-border/50 space-y-5">
+            <p class="text-xs text-gray-500 dark:text-gray-400">휴지통에 보관된 항목은 정해진 기간이 지나면 영구 삭제되며, 그 뒤에는 되돌릴 수 없습니다.</p>
+            <div id="trash-body" class="space-y-5"></div>
+        </div>
+    </details>
+</div>
+
+<!-- 토스트 -->
+<div id="toast-box" class="fixed bottom-4 inset-x-4 z-[120] flex flex-col items-center gap-2 pointer-events-none" role="status" aria-live="polite"></div>
+
+<!-- ============ 모달 (고정 HTML; 값은 열 때 textContent / value 로 채운다) ============ -->
+
+<!-- 카드 추가/수정 -->
+<div id="card-modal" class="fixed inset-0 z-[110] hidden items-end sm:items-center justify-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="card-modal-title">
+    <div class="absolute inset-0 bg-black/60 backdrop-blur-sm"></div>
+    <div class="relative bg-white dark:bg-dark-sidebar w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl shadow-2xl border border-gray-200 dark:border-dark-border max-h-[92vh] flex flex-col overflow-hidden">
+        <div class="px-5 pt-5 pb-3 flex items-center justify-between flex-shrink-0">
+            <h3 id="card-modal-title" class="text-lg font-bold">카드</h3>
+            <button type="button" data-close="card-modal" class="p-2 -mr-2 hover:bg-gray-100 dark:hover:bg-dark-card rounded-lg transition-colors" aria-label="닫기">
+                <i data-lucide="x" class="w-5 h-5"></i>
+            </button>
+        </div>
+        <form id="card-form" novalidate autocomplete="off" class="flex flex-col min-h-0 flex-1">
+            <div class="px-5 pb-4 space-y-4 overflow-y-auto flex-1">
+                <div>
+                    <label for="cf-issuer" class="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5">카드사 (필수)</label>
+                    <input type="text" id="cf-issuer" name="card_issuer_text" list="cf-issuer-list" maxlength="30" autocomplete="off" placeholder="예: 신한카드" class="w-full px-4 py-3 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-base focus:ring-2 focus:ring-blue-500 outline-none">
+                    <datalist id="cf-issuer-list"></datalist>
+                    <p id="cf-err-issuer" data-err class="hidden text-xs text-red-500 mt-1"></p>
+                </div>
+                <div>
+                    <label for="cf-name" class="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5">카드명 (필수)</label>
+                    <input type="text" id="cf-name" name="card_product_text" maxlength="50" autocomplete="off" placeholder="예: Deep Dream" class="w-full px-4 py-3 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-base focus:ring-2 focus:ring-blue-500 outline-none">
+                    <p id="cf-err-name" data-err class="hidden text-xs text-red-500 mt-1"></p>
+                </div>
+                <div>
+                    <label for="cf-last4" class="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5">카드 끝 4자리</label>
+                    <input type="text" id="cf-last4" name="card_tail" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="1234" class="w-full px-4 py-3 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-base focus:ring-2 focus:ring-blue-500 outline-none">
+                    <p class="text-[11px] text-gray-400 mt-1">전체 카드번호·CVC·비밀번호는 저장하지 않습니다. 끝 4자리만 입력하세요.</p>
+                    <p id="cf-err-last4" data-err class="hidden text-xs text-red-500 mt-1"></p>
+                </div>
+                <div>
+                    <span class="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5">만료 (연 / 월)</span>
+                    <div class="grid grid-cols-2 gap-3">
+                        <select id="cf-expiry_ym" aria-label="만료 연도" class="w-full px-3 py-3 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-base focus:ring-2 focus:ring-blue-500 outline-none"></select>
+                        <select id="cf-expiry_m" aria-label="만료 월" class="w-full px-3 py-3 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-base focus:ring-2 focus:ring-blue-500 outline-none"></select>
+                    </div>
+                    <p id="cf-err-expiry_ym" data-err class="hidden text-xs text-red-500 mt-1"></p>
+                </div>
+                <div>
+                    <label for="cf-payment_day" class="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5">결제일</label>
+                    <select id="cf-payment_day" class="w-full px-3 py-3 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-base focus:ring-2 focus:ring-blue-500 outline-none"></select>
+                    <p id="cf-err-payment_day" data-err class="hidden text-xs text-red-500 mt-1"></p>
+                </div>
+                <div>
+                    <label for="cf-memo" class="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5">메모</label>
+                    <textarea id="cf-memo" name="card_memo_text" rows="3" maxlength="300" autocomplete="off" class="w-full px-4 py-3 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-base focus:ring-2 focus:ring-blue-500 outline-none resize-y"></textarea>
+                    <p id="cf-err-memo" data-err class="hidden text-xs text-red-500 mt-1"></p>
+                </div>
+                <p id="cf-error" data-err class="hidden text-sm text-red-500"></p>
+            </div>
+            <div class="flex-shrink-0 bg-gray-50 dark:bg-dark-card/50 px-5 py-4 flex justify-end gap-3">
+                <button type="button" data-close="card-modal" class="px-4 min-h-[44px] text-sm font-medium text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors">취소</button>
+                <button type="submit" id="cf-submit" class="px-5 min-h-[44px] bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-bold rounded-xl transition-colors">저장</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- 혜택 직접 추가/수정 -->
+<div id="benefit-modal" class="fixed inset-0 z-[110] hidden items-end sm:items-center justify-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="benefit-modal-title">
+    <div class="absolute inset-0 bg-black/60 backdrop-blur-sm"></div>
+    <div class="relative bg-white dark:bg-dark-sidebar w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl shadow-2xl border border-gray-200 dark:border-dark-border max-h-[92vh] flex flex-col overflow-hidden">
+        <div class="px-5 pt-5 pb-3 flex items-center justify-between flex-shrink-0">
+            <div class="min-w-0">
+                <h3 id="benefit-modal-title" class="text-lg font-bold">혜택</h3>
+                <p id="benefit-modal-sub" class="text-xs text-gray-400 truncate"></p>
+            </div>
+            <button type="button" data-close="benefit-modal" class="p-2 -mr-2 hover:bg-gray-100 dark:hover:bg-dark-card rounded-lg transition-colors" aria-label="닫기">
+                <i data-lucide="x" class="w-5 h-5"></i>
+            </button>
+        </div>
+        <form id="benefit-form" novalidate autocomplete="off" class="flex flex-col min-h-0 flex-1">
+            <div id="benefit-form-body" class="px-5 pb-4 space-y-4 overflow-y-auto flex-1"></div>
+            <div class="flex-shrink-0 bg-gray-50 dark:bg-dark-card/50 px-5 py-4 flex justify-end gap-3">
+                <button type="button" data-close="benefit-modal" class="px-4 min-h-[44px] text-sm font-medium text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors">취소</button>
+                <button type="submit" id="bf-submit" class="px-5 min-h-[44px] bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-bold rounded-xl transition-colors">저장</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- 카드 삭제 (재인증) -->
+<div id="delcard-modal" class="fixed inset-0 z-[110] hidden items-end sm:items-center justify-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="delcard-title">
+    <div class="absolute inset-0 bg-black/60 backdrop-blur-sm"></div>
+    <div class="relative bg-white dark:bg-dark-sidebar w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl shadow-2xl border border-gray-200 dark:border-dark-border max-h-[92vh] flex flex-col overflow-hidden">
+        <div class="px-5 pt-5 pb-3 flex items-center justify-between flex-shrink-0">
+            <h3 id="delcard-title" class="text-lg font-bold text-red-600 dark:text-red-400">카드 삭제</h3>
+            <button type="button" data-close="delcard-modal" class="p-2 -mr-2 hover:bg-gray-100 dark:hover:bg-dark-card rounded-lg transition-colors" aria-label="닫기">
+                <i data-lucide="x" class="w-5 h-5"></i>
+            </button>
+        </div>
+        <form id="delcard-form" novalidate class="flex flex-col min-h-0 flex-1">
+            <div class="px-5 pb-4 space-y-4 overflow-y-auto flex-1">
+                <p id="delcard-message" class="text-sm text-gray-700 dark:text-gray-200 break-words"></p>
+                <div>
+                    <label for="delcard-password" class="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5">admin 비밀번호</label>
+                    <input type="password" id="delcard-password" autocomplete="current-password" class="w-full px-4 py-3 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-base focus:ring-2 focus:ring-red-500 outline-none">
+                    <p id="delcard-error" role="alert" class="hidden text-xs text-red-500 mt-1.5 break-words"></p>
+                </div>
+                <p class="text-[11px] text-gray-400">비밀번호 시도 횟수는 로그인 화면과 함께 계산됩니다. 여러 번 틀리면 로그인도 잠시 잠길 수 있습니다.</p>
+            </div>
+            <div class="flex-shrink-0 bg-gray-50 dark:bg-dark-card/50 px-5 py-4 flex justify-end gap-3">
+                <button type="button" data-close="delcard-modal" class="px-4 min-h-[44px] text-sm font-medium text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors">취소</button>
+                <button type="submit" id="delcard-submit" disabled class="px-5 min-h-[44px] bg-red-600 hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-bold rounded-xl transition-colors">휴지통으로 이동</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- 문서 텍스트 보기 -->
+<div id="text-modal" class="fixed inset-0 z-[110] hidden items-end sm:items-center justify-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="text-modal-title">
+    <div class="absolute inset-0 bg-black/60 backdrop-blur-sm"></div>
+    <div class="relative bg-white dark:bg-dark-sidebar w-full sm:max-w-2xl rounded-t-2xl sm:rounded-2xl shadow-2xl border border-gray-200 dark:border-dark-border max-h-[92vh] flex flex-col overflow-hidden">
+        <div class="px-5 pt-5 pb-3 flex items-center justify-between flex-shrink-0">
+            <div class="min-w-0">
+                <h3 id="text-modal-title" class="text-lg font-bold break-words">문서 텍스트</h3>
+                <p id="text-modal-sub" class="text-xs text-gray-400"></p>
+            </div>
+            <button type="button" data-close="text-modal" class="p-2 -mr-2 hover:bg-gray-100 dark:hover:bg-dark-card rounded-lg transition-colors" aria-label="닫기">
+                <i data-lucide="x" class="w-5 h-5"></i>
+            </button>
+        </div>
+        <div id="text-modal-body" class="px-5 pb-5 space-y-3 overflow-y-auto flex-1 min-h-0"></div>
+    </div>
+</div>
+
+<!-- 초안 확인 (전체 화면) -->
+<div id="draft-modal" class="fixed inset-0 z-[105] hidden flex-col bg-white dark:bg-dark-bg" role="dialog" aria-modal="true" aria-labelledby="draft-title">
+    <div class="flex-shrink-0 px-4 sm:px-6 py-3 flex items-center justify-between gap-3 border-b border-gray-200 dark:border-dark-border bg-white dark:bg-dark-sidebar">
+        <div class="min-w-0">
+            <h3 id="draft-title" class="text-lg font-bold">혜택 확인</h3>
+            <p id="draft-sub" class="text-xs text-gray-400 truncate"></p>
+        </div>
+        <button type="button" id="draft-close" class="flex-shrink-0 px-3 min-h-[44px] text-sm font-bold text-gray-500 hover:text-gray-900 dark:hover:text-white rounded-xl transition-colors" aria-label="나중에 확인">나중에 확인</button>
+    </div>
+    <div id="draft-body" class="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-4 space-y-4"></div>
+    <div id="draft-footer" class="flex-shrink-0 px-4 sm:px-6 py-3 border-t border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-sidebar space-y-2"></div>
+</div>
+
+<script>
+(function () {
+    'use strict';
+
+    // ============================================================
+    // 0. 상수 · 상태 · 작은 헬퍼 (DOM 은 createElement / textContent 로만 만든다)
+    // ============================================================
+    const API = '/api/cards';
+    const DRAFT_API = '/api/card_drafts';
+    const BEN_API = '/api/card_benefits';
+    const DOC_API = '/api/card_documents';
+
+    let data = null;                 // 마지막 GET /api/cards 응답
+    let view = 'list';               // 'list' | 'detail'
+    let tab = 'benefits';            // 'benefits' | 'docs' | 'ask'
+    let selectedCardId = null;
+    let lastFocus = null;
+    let aiTask = null;               // 진행 중인 AI 작업 {type, cardId, startedAt, ...} — 서버가 동시에 1건만 받는다
+    const searchNotice = {};         // cardId -> {message, model} (502 search_unavailable)
+    const askState = {};             // 질문창 상태: 키('all' | cardId) -> {q, result, error}
+    const askBoxes = {};             // 질문창 키 -> 현재 화면의 컨테이너
+
+    const $ = (id) => document.getElementById(id);
+
+    function h(tag, cls, text) {
+        const e = document.createElement(tag);
+        if (cls) e.className = cls;
+        if (text !== undefined && text !== null) e.textContent = text;
+        return e;
+    }
+    function icon(name, cls) {
+        const i = document.createElement('i');
+        i.setAttribute('data-lucide', name);
+        i.className = cls || 'w-4 h-4';
+        return i;
+    }
+    function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); }
+    function show(el, on) { el.classList.toggle('hidden', !on); }
+    function isNum(v) { return v !== null && v !== undefined; }
+    function fmtNum(n) { return Number(n).toLocaleString('ko-KR'); }
+    function fmtWon(n) { return isNum(n) ? fmtNum(n) + '원' : '-'; }
+
+    const SEC = 'bg-white dark:bg-dark-sidebar p-5 rounded-2xl border border-gray-200 dark:border-dark-border shadow-sm';
+    const INPUT = 'w-full px-4 py-3 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-base focus:ring-2 focus:ring-blue-500 outline-none';
+    const BTN = 'inline-flex items-center justify-center gap-1.5 px-4 min-h-[44px] text-sm font-bold rounded-xl transition-colors disabled:opacity-50 disabled:cursor-not-allowed ';
+    const BTN_PRIMARY = BTN + 'bg-blue-600 hover:bg-blue-700 text-white';
+    const BTN_SECOND = BTN + 'bg-white dark:bg-dark-card border border-gray-200 dark:border-dark-border hover:bg-gray-100 dark:hover:bg-dark-border';
+    const BTN_DANGER_TEXT = BTN + 'text-gray-500 hover:text-red-500 hover:bg-gray-100 dark:hover:bg-dark-card';
+
+    function button(text, cls, onClick, iconName) {
+        const b = h('button', cls);
+        b.type = 'button';
+        if (iconName) b.appendChild(icon(iconName, 'w-4 h-4'));
+        b.appendChild(document.createTextNode(text));
+        if (onClick) b.addEventListener('click', onClick);
+        return b;
+    }
+
+    function dayDiff(a, b) {
+        const pa = /^(\d{4})-(\d{2})-(\d{2})/.exec(a || '');
+        const pb = /^(\d{4})-(\d{2})-(\d{2})/.exec(b || '');
+        if (!pa || !pb) return null;
+        const ta = Date.UTC(Number(pa[1]), Number(pa[2]) - 1, Number(pa[3]));
+        const tb = Date.UTC(Number(pb[1]), Number(pb[2]) - 1, Number(pb[3]));
+        return Math.round((tb - ta) / 86400000);
+    }
+    function purgeText(purgeAt) {
+        const n = dayDiff(data && data.today, purgeAt);
+        if (n === null) return '';
+        if (n <= 0) return '오늘 영구 삭제 예정';
+        return n + '일 후 영구 삭제';
+    }
+    function dateOnly(s) { return (s || '').slice(0, 10); }
+
+    function catLabel(id) {
+        const c = (data && data.categories || []).find((x) => x.id === id);
+        return c ? c.label : (id || '');
+    }
+    const TYPE_LABEL = { discount: '할인', cashback: '캐시백', point: '포인트 적립', mileage: '마일리지', interest_free: '무이자', service: '서비스', etc: '기타' };
+    function typeLabel(t) { return TYPE_LABEL[t] || t || ''; }
+
+    function currentCard() { return (data && data.cards || []).find((c) => c.id === selectedCardId) || null; }
+    function cardById(id) { return (data && data.cards || []).find((c) => c.id === id) || null; }
+    function settings() { return (data && data.settings) || {}; }
+    function remaining(kind) {
+        const r = settings().ai_remaining_today;
+        return (r && typeof r[kind] === 'number') ? r[kind] : null;
+    }
+
+    // ============================================================
+    // 1. 토스트
+    // ============================================================
+    function toast(message, opts) {
+        opts = opts || {};
+        const box = $('toast-box');
+        while (box.children.length >= 3) box.removeChild(box.firstChild);
+        const t = h('div', 'pointer-events-auto w-full max-w-md flex items-center gap-3 pl-4 pr-2 py-2 rounded-xl shadow-2xl text-sm text-white '
+            + (opts.error ? 'bg-red-600' : 'bg-gray-900 dark:bg-gray-700'));
+        t.appendChild(h('span', 'flex-1 min-w-0 break-words py-1.5', message));
+        let timer = null;
+        const remove = () => { clearTimeout(timer); if (t.parentNode) t.parentNode.removeChild(t); };
+        if (opts.undo) {
+            const b = h('button', 'flex-shrink-0 px-3 min-h-[40px] text-sm font-bold text-blue-300 hover:text-blue-200 rounded-lg', '되돌리기');
+            b.type = 'button';
+            b.addEventListener('click', () => { remove(); opts.undo(); });
+            t.appendChild(b);
+        }
+        const x = h('button', 'flex-shrink-0 w-10 h-10 flex items-center justify-center text-white/70 hover:text-white rounded-lg', '✕');
+        x.type = 'button';
+        x.setAttribute('aria-label', '닫기');
+        x.addEventListener('click', remove);
+        t.appendChild(x);
+        box.appendChild(t);
+        timer = setTimeout(remove, opts.ms || (opts.undo ? 7000 : 4000));
+    }
+
+    // ============================================================
+    // 2. API · 오류 문구
+    // ============================================================
+    // 401 이면 butlerFetch 가 로그인 화면으로 보내고 Promise 가 끝나지 않는다(세션 만료).
+    async function api(method, url, body) {
+        const opts = { method: method, headers: {} };
+        if (body !== undefined) {
+            opts.headers['Content-Type'] = 'application/json';
+            opts.body = JSON.stringify(body);
+        }
+        let res;
+        try { res = await butlerFetch(url, opts); }
+        catch (e) { return { ok: false, status: 0, body: { reason: 'network' }, res: null }; }
+        let b = {};
+        try { b = await res.json(); } catch (e) { b = {}; }
+        return { ok: res.ok && b.status === 'success', status: res.status, body: b, res: res };
+    }
+
+    // 업로드(multipart): Content-Type 은 브라우저가 경계값과 함께 정한다. 본문 길이는 브라우저가 계산해 보낸다.
+    async function apiForm(url, formData) {
+        let res;
+        try { res = await butlerFetch(url, { method: 'POST', body: formData }); }
+        catch (e) { return { ok: false, status: 0, body: { reason: 'network' }, res: null }; }
+        let b = {};
+        try { b = await res.json(); } catch (e) { b = {}; }
+        return { ok: res.ok && b.status === 'success', status: res.status, body: b, res: res };
+    }
+
+    const DETAIL_TEXT = {
+        required: '필수 항목입니다.',
+        type: '입력 형식이 올바르지 않습니다.',
+        range: '허용 범위를 벗어났습니다.',
+        invalid_last4: '끝 4자리는 숫자 4자리여야 합니다.',
+        invalid_date: '올바른 날짜가 아닙니다. 연-월(예: 2028-05) 형식으로 입력하세요.',
+        unknown_type: '알 수 없는 혜택 방식입니다.',
+        too_long: '너무 깁니다.',
+        too_many: '개수가 너무 많습니다.',
+        invalid_chars: '사용할 수 없는 문자가 들어 있습니다.',
+        invalid_ref: '초안에 없는 항목입니다. 화면을 닫고 다시 열어 보세요.',
+        unknown_category: '알 수 없는 분류입니다.',
+        card_number_like: '13자리 이상 숫자는 카드번호 보호를 위해 저장할 수 없습니다. 하이픈 없이 일부만 적어 주세요.',
+        secret_like: 'CVC·비밀번호처럼 보이는 내용은 저장할 수 없습니다. 지우고 다시 입력하세요.',
+        invalid_url: '주소는 https:// 로 시작하는 올바른 주소만 쓸 수 있습니다.'
+    };
+    const FIELD_LABEL = {
+        issuer: '카드사', name: '카드명', last4: '끝 4자리', expiry_ym: '만료', payment_day: '결제일', memo: '메모',
+        category: '분류', merchant: '가맹점', benefit_type: '방식', rate_text: '비율', monthly_cap_text: '한도',
+        min_prev_month_spend_krw: '전월실적', conditions: '조건', sources: '출처', source_pages: '근거 쪽수',
+        question: '질문', items: '항목', doc_id: '문서'
+    };
+    const RANGE_TEXT = {
+        expiry_ym: '만료월이 허용 범위를 벗어났습니다. 2000년부터 20년 뒤까지만 입력할 수 있습니다.',
+        payment_day: '결제일은 1~31 사이의 숫자여야 합니다.',
+        min_prev_month_spend_krw: '전월실적 금액이 허용 범위를 벗어났습니다.'
+    };
+    function detailText(b) {
+        const base = String((b && b.field) || '').replace(/^items\[\d+\]\.?/, '');
+        if (b && b.detail === 'range' && RANGE_TEXT[base]) return RANGE_TEXT[base];
+        return DETAIL_TEXT[b && b.detail] || '입력값이 올바르지 않습니다.';
+    }
+    function fieldLabel(f) {
+        const base = String(f || '').replace(/^items\[\d+\]\.?/, '');
+        return FIELD_LABEL[base] || base || FIELD_LABEL.items;
+    }
+
+    const REASON_TEXT = {
+        network: '서버에 연결할 수 없습니다. 잠시 뒤 다시 시도하세요.',
+        unauthorized: '로그인이 만료되었습니다. 다시 로그인하세요.',
+        invalid_body: '요청 형식이 올바르지 않습니다.',
+        too_large: '입력한 내용이 너무 큽니다.',
+        forbidden_field: '보안상 저장할 수 없는 항목이 포함됐습니다.',
+        not_found: '항목을 찾을 수 없습니다. 이미 영구 삭제되었거나 기한이 지났을 수 있습니다.',
+        deleted: '휴지통에 있는 항목은 수정할 수 없습니다. 먼저 복원하세요.',
+        card_deleted: '이 카드가 휴지통에 있습니다. 카드를 먼저 복원하세요.',
+        already_deleted: '이미 휴지통에 있는 항목입니다.',
+        not_deleted: '휴지통에 없는 항목입니다. 이미 복원되었을 수 있습니다.',
+        too_many: '저장할 수 있는 개수 한도를 넘었습니다.',
+        save_failed: '서버가 저장하지 못했습니다. 잠시 뒤 다시 시도하세요.',
+        store_corrupt: '카드 데이터 파일이 손상되어 저장할 수 없습니다. 운영 가이드의 복구 절차(cards.bak.json)를 확인하세요.',
+        invalid_password: '비밀번호가 틀렸습니다.',
+        too_many_attempts: '시도가 너무 많습니다. 잠시 뒤 다시 시도하세요.',
+        missing_file: '파일을 선택하세요.',
+        invalid_file_type: 'PDF 또는 TXT 파일만 올릴 수 있습니다. 파일 내용이 PDF/텍스트가 아니면 거절됩니다.',
+        duplicate_document: '같은 파일이 이 카드에 이미 올라가 있습니다.',
+        length_required: '파일 크기를 확인할 수 없어 업로드하지 못했습니다. 다시 시도하세요.',
+        file_too_large: '파일이 너무 큽니다. 10MB 이하로 올려 주세요.',
+        no_text: '이 PDF에서 글자를 찾지 못했습니다(스캔 이미지로 보입니다). 이 기능은 OCR을 하지 않습니다. 필요한 부분을 텍스트(.txt)로 붙여 넣어 올려 주세요.',
+        busy: '다른 문서를 처리하는 중입니다. 잠시 뒤 다시 시도하세요.',
+        ai_busy: '다른 AI 작업이 진행 중입니다. 끝난 뒤 다시 시도하세요.',
+        ai_timeout: '응답이 늦어 중단했습니다. 잠시 후 다시 시도하세요.',
+        ai_not_configured: 'Gemini API 키가 설정되지 않았습니다.',
+        draft_state: '이 초안은 이미 정리되었거나 처리할 수 없는 상태입니다. 화면을 다시 불러옵니다.',
+        text_missing: '이 문서의 글자 파일이 없거나 깨졌습니다. 문서를 지우고 다시 올려 주세요.'
+    };
+    const AI_FAILED_TEXT = {
+        blocked: 'AI가 안전 정책 때문에 응답하지 않았습니다.',
+        empty: 'AI가 빈 응답을 돌려줬습니다. 다시 시도하세요.',
+        invalid_output: 'AI 응답 형식이 올바르지 않았습니다. 다시 시도하세요.',
+        upstream_rejected: 'AI 서비스가 요청을 거절했습니다. 현재 모델이 이 기능(웹 검색 등)을 지원하지 않을 수 있습니다.',
+        upstream_error: 'AI 서비스 오류입니다. 잠시 뒤 다시 시도하세요.'
+    };
+    const EXTRACT_FAILED_TEXT = {
+        encrypted: '암호가 걸린 PDF는 읽을 수 없습니다. 암호를 푼 파일을 올려 주세요.',
+        invalid_pdf: '손상됐거나 PDF 형식이 아닌 파일입니다.',
+        too_many_pages: '페이지가 너무 많습니다(최대 200쪽). 필요한 부분만 나눠 올려 주세요.',
+        failed: '글자를 뽑는 데 실패했습니다. 파일을 확인하거나 텍스트(.txt)로 올려 주세요.'
+    };
+    const LIMIT_TEXT = {
+        interval: 'AI 요청 간격이 너무 짧습니다.',
+        daily_search: '오늘 웹 검색 횟수를 모두 썼습니다.',
+        daily_extract: '오늘 문서 정리 횟수를 모두 썼습니다.',
+        daily_ask: '오늘 질문 횟수를 모두 썼습니다.',
+        upstream: 'AI 서비스가 요청 제한을 걸었습니다.'
+    };
+
+    function waitText(sec) {
+        const n = parseInt(sec, 10);
+        if (!(n > 0)) return '잠시';
+        if (n < 90) return n + '초';
+        if (n < 5400) return Math.ceil(n / 60) + '분';
+        return Math.ceil(n / 3600) + '시간';
+    }
+
+    function reasonText(r) {
+        const b = r.body || {};
+        if (r.status === 0) return REASON_TEXT.network;
+        if (b.reason === 'invalid_field') {
+            return '[' + fieldLabel(b.field) + '] ' + detailText(b);
+        }
+        if (b.reason === 'forbidden_field') {
+            try { console.warn('forbidden_field:', b.field); } catch (e) { /* 무시 */ }
+            return REASON_TEXT.forbidden_field;
+        }
+        if (b.reason === 'ai_rate_limited') {
+            let ra = b.retry_after;
+            if (!(parseInt(ra, 10) > 0) && r.res) ra = r.res.headers.get('Retry-After');
+            return (LIMIT_TEXT[b.limit] || 'AI 요청이 너무 많습니다.') + ' ' + waitText(ra) + ' 뒤에 다시 시도하세요.';
+        }
+        if (b.reason === 'ai_failed') return AI_FAILED_TEXT[b.detail] || 'AI 처리에 실패했습니다. 잠시 뒤 다시 시도하세요.';
+        if (b.reason === 'extract_failed') return EXTRACT_FAILED_TEXT[b.detail] || EXTRACT_FAILED_TEXT.failed;
+        if (b.reason === 'search_unavailable') return b.message || '웹 검색을 지금 쓸 수 없습니다. 카드 상품설명서 PDF를 올려 보세요.';
+        return REASON_TEXT[b.reason] || ('요청을 처리하지 못했습니다. (' + (b.reason || ('HTTP ' + r.status)) + ')');
+    }
+
+    function showBanner(message) {
+        $('card-error-message').textContent = message;
+        show($('card-error-banner'), true);
+        if (window.lucide) lucide.createIcons();
+    }
+    function hideBanner() { show($('card-error-banner'), false); }
+
+    async function load() {
+        const r = await api('GET', API);
+        $('card-loading').classList.add('hidden');
+        if (!r.ok) { showBanner(reasonText(r)); return false; }
+        hideBanner();
+        data = r.body;
+        render();
+        return true;
+    }
+    async function reload() { if (!(await load()) && data) render(); }
+
+    // ============================================================
+    // 3. 카드번호·비밀값 방어 (설계 0-3, 3-2, 9-3) — 서버가 최종 방어선, 여기는 즉시 안내용
+    // ============================================================
+    const NUM_TEST = /(^|\D)(?:\d[ -]?){12,18}\d(?!\d)/;
+    const NUM_STRIP = /(^|\D)(?:\d[ -]?){12,18}\d(?!\d)/g;
+    const SECRET_TEST = /(cvc2?|cvv2?|보안\s*코드|비밀\s*번호|비번|pin)\s*[:=]?\s*\d{2,6}/i;
+    const SECRET_STRIP = /(cvc2?|cvv2?|보안\s*코드|비밀\s*번호|비번|pin)\s*[:=]?\s*\d{2,6}/gi;
+    const MSG_CARD_NUMBER = '카드 전체 번호는 저장하지 않습니다. 끝 4자리만 입력하세요.';
+    const MSG_SECRET = 'CVC·비밀번호는 저장하지 않습니다. 해당 부분을 지웠습니다.';
+
+    function sensitiveKind(text) {
+        const s = String(text || '');
+        if (NUM_TEST.test(s)) return 'card_number_like';
+        if (SECRET_TEST.test(s)) return 'secret_like';
+        return null;
+    }
+    function stripSensitive(text) {
+        return String(text || '').replace(NUM_STRIP, '$1').replace(SECRET_STRIP, '');
+    }
+    // 입력칸에 붙여 넣거나 입력한 값이 카드번호·비밀값 모양이면 그 부분을 지우고 안내한다(값은 어디에도 보내지 않는다).
+    function guardInput(el) {
+        el.addEventListener('input', () => {
+            const kind = sensitiveKind(el.value);
+            if (!kind) return;
+            el.value = stripSensitive(el.value);
+            toast(kind === 'card_number_like' ? MSG_CARD_NUMBER : MSG_SECRET, { error: true, ms: 6000 });
+        });
+    }
+    // 끝 4자리 칸: 숫자만, 13자리 이상 붙여넣으면 마지막 4자리만 남기고 안내
+    function setupLast4(el) {
+        el.addEventListener('paste', (e) => {
+            const t = (e.clipboardData && e.clipboardData.getData('text')) || '';
+            const digits = t.replace(/\D/g, '');
+            if (digits.length >= 13) {
+                e.preventDefault();
+                el.value = digits.slice(-4);
+                toast(MSG_CARD_NUMBER, { error: true, ms: 6000 });
+            }
+        });
+        el.addEventListener('input', () => {
+            const d = el.value.replace(/\D/g, '').slice(0, 4);
+            if (d !== el.value) el.value = d;
+        });
+    }
+    // 보내기 직전 검사. url 키는 건너뛴다(긴 숫자가 든 정상 주소가 있을 수 있어 서버 판단에 맡김).
+    function findSensitive(obj) {
+        if (typeof obj === 'string') return sensitiveKind(obj);
+        if (Array.isArray(obj)) {
+            for (const v of obj) { const k = findSensitive(v); if (k) return k; }
+            return null;
+        }
+        if (obj && typeof obj === 'object') {
+            for (const key of Object.keys(obj)) {
+                if (key === 'url') continue;
+                const k = findSensitive(obj[key]);
+                if (k) return k;
+            }
+        }
+        return null;
+    }
+
+    // ============================================================
+    // 4. 모달 공통
+    // ============================================================
+    const MODAL_ORDER = ['delcard-modal', 'text-modal', 'benefit-modal', 'card-modal', 'draft-modal'];
+
+    function showDialog(id, focusId) {
+        lastFocus = document.activeElement;
+        const m = $(id);
+        m.classList.remove('hidden');
+        m.classList.add('flex');
+        if (window.lucide) lucide.createIcons();
+        if (focusId) setTimeout(() => { const f = $(focusId); if (f) f.focus(); }, 50);
+    }
+    function hideDialog(id) {
+        const m = $(id);
+        m.classList.add('hidden');
+        m.classList.remove('flex');
+        if (id === 'delcard-modal') stopLockTimer();
+        if (lastFocus && typeof lastFocus.focus === 'function' && document.contains(lastFocus)) {
+            try { lastFocus.focus(); } catch (e) { /* 무시 */ }
+        }
+    }
+    function clearErrors(root) {
+        root.querySelectorAll('[data-err]').forEach((e) => { e.textContent = ''; e.classList.add('hidden'); });
+    }
+    function setErr(id, msg) {
+        const e = $(id);
+        if (!e) return false;
+        e.textContent = msg;
+        e.classList.remove('hidden');
+        return true;
+    }
+    function showServerError(prefix, r) {
+        const b = r.body || {};
+        if (b.reason === 'invalid_field' && b.field && $(prefix + '-err-' + b.field)) {
+            setErr(prefix + '-err-' + b.field, detailText(b));
+            const inp = $(prefix + '-' + b.field);
+            if (inp) inp.focus();
+            return;
+        }
+        setErr(prefix + '-error', reasonText(r));
+    }
+    function applyClientErrors(prefix, errors) {
+        let first = null;
+        Object.keys(errors).forEach((f) => {
+            setErr(prefix + '-err-' + f, errors[f]);
+            if (!first) first = f;
+        });
+        if (first && $(prefix + '-' + first)) $(prefix + '-' + first).focus();
+        return first !== null;
+    }
+    function readInt(raw, min, max, label, errors, key) {
+        const s = String(raw).trim();
+        if (s === '') return null;
+        const n = Number(s);
+        if (!Number.isInteger(n)) { errors[key] = label + ': 정수로 입력하세요.'; return null; }
+        if (n < min || n > max) { errors[key] = label + ': ' + fmtNum(min) + ' ~ ' + fmtNum(max) + ' 사이로 입력하세요.'; return null; }
+        return n;
+    }
+
+    document.querySelectorAll('[data-close]').forEach((btn) => {
+        btn.addEventListener('click', () => hideDialog(btn.getAttribute('data-close')));
+    });
+    document.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape') return;
+        for (const id of MODAL_ORDER) {
+            if (!$(id).classList.contains('hidden')) { if (id === 'draft-modal') closeReview(); else hideDialog(id); break; }
+        }
+    });
+
+    // ============================================================
+    // 5. 링크 · 배지 · 진행 표시 (외부 주소는 https:// 만 링크로)
+    // ============================================================
+    function safeHttps(url) { return typeof url === 'string' && url.indexOf('https://') === 0; }
+
+    function sourceLink(title, url, cls) {
+        const text = (title && String(title).trim()) || '출처';
+        if (!safeHttps(url)) return h('span', cls || 'text-gray-500 dark:text-gray-400 break-all', text);
+        const a = h('a', (cls || 'text-blue-600 dark:text-blue-400 underline break-all'), text);
+        a.href = url;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        return a;
+    }
+
+    const EXPIRY_CLASS = {
+        expired: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300',
+        d7: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300',
+        d30: 'bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-300',
+        d60: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-300',
+        ok: 'bg-gray-200 text-gray-600 dark:bg-gray-700 dark:text-gray-300'
+    };
+    // 글자는 서버가 준 expiry_status / remaining_days 로만 만든다(브라우저에서 날짜 계산 안 함).
+    function expiryBadge(card) {
+        const st = card.expiry_status;
+        if (!st) return null;
+        let text;
+        if (st === 'expired') text = '만료됨';
+        else if (st === 'ok') text = (card.expiry_ym || '') + ' 까지';
+        else text = card.remaining_days === 0 ? 'D-DAY' : ('D-' + card.remaining_days);
+        return h('span', 'inline-block px-2 py-0.5 rounded-full text-[11px] font-bold whitespace-nowrap ' + (EXPIRY_CLASS[st] || EXPIRY_CLASS.ok), text);
+    }
+
+    function progressBlock(label) {
+        const box = h('div', 'flex items-start gap-3 p-4 rounded-xl bg-blue-50 dark:bg-blue-900/20 border border-blue-100 dark:border-blue-800/40 text-sm');
+        box.setAttribute('role', 'status');
+        box.appendChild(h('span', 'mt-0.5 inline-block w-4 h-4 flex-shrink-0 border-2 border-blue-500 border-t-transparent rounded-full animate-spin'));
+        const col = h('div', 'min-w-0');
+        col.appendChild(h('p', 'break-words', label));
+        const el = h('p', 'text-xs text-gray-500 dark:text-gray-400 mt-0.5', '0초 경과');
+        el.setAttribute('data-elapsed', '');
+        col.appendChild(el);
+        box.appendChild(col);
+        return box;
+    }
+    setInterval(() => {
+        if (!aiTask) return;
+        const s = Math.floor((Date.now() - aiTask.startedAt) / 1000);
+        document.querySelectorAll('[data-elapsed]').forEach((e) => { e.textContent = s + '초 경과'; });
+    }, 1000);
+
+    // ============================================================
+    // 6. 렌더링 — 골격
+    // ============================================================
+    function render() {
+        if (view === 'detail' && !currentCard()) { view = 'list'; selectedCardId = null; }
+        show($('view-list'), view === 'list');
+        show($('view-detail'), view === 'detail');
+        if (view === 'list') renderList();
+        else renderDetail(currentCard());
+        renderTrash();
+        if (window.lucide) lucide.createIcons();
+    }
+
+    function openCard(id, nextTab) {
+        selectedCardId = id;
+        view = 'detail';
+        tab = nextTab || 'benefits';
+        render();
+        window.scrollTo(0, 0);
+        const main = document.querySelector('main');
+        if (main) main.scrollTop = 0;
+    }
+    function backToList() {
+        view = 'list';
+        selectedCardId = null;
+        render();
+    }
+    function setTab(t) {
+        tab = t;
+        const c = currentCard();
+        if (c) { renderDetail(c); if (window.lucide) lucide.createIcons(); }
+    }
+
+    // ---- 목록 ----
+    function renderList() {
+        const cards = data.cards || [];
+        $('card-count').textContent = cards.length ? '(' + cards.length + '장)' : '';
+        show($('card-empty'), cards.length === 0);
+        const tiles = $('card-tiles');
+        clear(tiles);
+        cards.forEach((c) => tiles.appendChild(cardTile(c)));
+
+        const ask = $('ask-all');
+        clear(ask);
+        show(ask, cards.length > 0);
+        if (cards.length) ask.appendChild(buildAsk('all', null));
+    }
+
+    function cardTile(c) {
+        const b = h('button', 'text-left w-full min-w-0 p-4 rounded-2xl border border-gray-200 dark:border-dark-border bg-gray-50/60 dark:bg-dark-card/30 hover:border-blue-400 hover:bg-white dark:hover:bg-dark-card transition-colors');
+        b.type = 'button';
+        b.addEventListener('click', () => openCard(c.id, 'benefits'));
+        const top = h('div', 'flex items-start justify-between gap-2');
+        const titleWrap = h('div', 'min-w-0');
+        titleWrap.appendChild(h('p', 'text-xs text-gray-500 dark:text-gray-400 break-words', c.issuer));
+        titleWrap.appendChild(h('p', 'font-extrabold text-base break-words', c.name));
+        top.appendChild(titleWrap);
+        const badge = expiryBadge(c);
+        if (badge) { badge.classList.add('flex-shrink-0'); top.appendChild(badge); }
+        b.appendChild(top);
+
+        const facts = [];
+        if (c.last4) facts.push('****' + c.last4);
+        if (isNum(c.payment_day)) facts.push('매월 ' + c.payment_day + '일 결제');
+        if (c.expiry_ym && c.expiry_status !== 'ok') facts.push(c.expiry_ym + ' 만료');
+        if (facts.length) b.appendChild(h('p', 'mt-2 text-sm text-gray-600 dark:text-gray-300 break-words', facts.join(' · ')));
+        const counts = '혜택 ' + (c.benefits || []).length + '건 · 문서 ' + (c.documents || []).length + '개'
+            + ((c.drafts || []).length ? ' · 확인 대기 ' + c.drafts.length + '건' : '');
+        b.appendChild(h('p', 'mt-1 text-xs text-gray-400 break-words', counts));
+        return b;
+    }
+
+    // ---- 상세 ----
+    function renderDetail(card) {
+        if (!card) return;
+        renderHead(card);
+        const defs = [['benefits', '혜택 ' + (card.benefits || []).length], ['docs', '문서 ' + (card.documents || []).length], ['ask', '질문']];
+        defs.forEach((d) => {
+            const btn = $('tabbtn-' + d[0]);
+            btn.textContent = d[1];
+            const active = tab === d[0];
+            btn.setAttribute('aria-selected', active ? 'true' : 'false');
+            btn.className = 'px-2 min-h-[44px] rounded-xl text-sm font-bold transition-colors '
+                + (active ? 'bg-blue-600 text-white' : 'bg-gray-100 dark:bg-dark-card text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-dark-border');
+        });
+        show($('tab-benefits'), tab === 'benefits');
+        show($('tab-docs'), tab === 'docs');
+        show($('tab-ask'), tab === 'ask');
+        if (tab === 'benefits') renderBenefitsTab(card);
+        else if (tab === 'docs') renderDocsTab(card);
+        else renderAskTab(card);
+    }
+
+    function renderHead(card) {
+        const box = $('card-head');
+        clear(box);
+        const top = h('div', 'flex items-start justify-between gap-3');
+        const tw = h('div', 'min-w-0');
+        tw.appendChild(h('p', 'text-sm text-gray-500 dark:text-gray-400 break-words', card.issuer));
+        tw.appendChild(h('h3', 'text-xl font-extrabold break-words', card.name));
+        top.appendChild(tw);
+        const badge = expiryBadge(card);
+        if (badge) { badge.classList.add('flex-shrink-0'); top.appendChild(badge); }
+        box.appendChild(top);
+
+        const meta = h('div', 'mt-3 space-y-1 text-sm text-gray-600 dark:text-gray-300');
+        if (card.last4) meta.appendChild(h('p', null, '카드 끝자리 ****' + card.last4));
+        meta.appendChild(h('p', null, card.expiry_ym ? ('만료 ' + card.expiry_ym + (card.expires_on ? ' (' + card.expires_on + ' 까지)' : '')) : '만료월 미입력'));
+        if (isNum(card.payment_day)) meta.appendChild(h('p', null, '결제일 매월 ' + card.payment_day + '일'));
+        if (card.memo) meta.appendChild(h('p', 'whitespace-pre-wrap break-words text-gray-500 dark:text-gray-400', card.memo));
+        box.appendChild(meta);
+
+        if (card.expiry_status === 'expired') {
+            const warn = h('div', 'mt-3 p-3 rounded-xl bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800/40 text-sm text-red-700 dark:text-red-300 break-words',
+                '만료됨 — 새 카드를 받았다면 새 만료월을 입력하고, 쓰지 않는 카드라면 휴지통으로 옮기세요.');
+            warn.setAttribute('role', 'alert');
+            box.appendChild(warn);
+        }
+
+        const acts = h('div', 'mt-4 flex flex-wrap gap-2');
+        acts.appendChild(button('편집', BTN_SECOND, () => openCardForm(card, false), 'pencil'));
+        acts.appendChild(button('만료월 갱신', BTN_SECOND, () => openCardForm(card, true), 'calendar-check'));
+        acts.appendChild(button('삭제', BTN_DANGER_TEXT, () => openDeleteCard(card), 'trash-2'));
+        box.appendChild(acts);
+    }
+
+    // ============================================================
+    // 7. 혜택 탭
+    // ============================================================
+    function aiDisabledReason() {
+        if (!settings().ai_configured) return 'Gemini API 키가 설정되지 않아 AI 기능을 쓸 수 없습니다.';
+        return '';
+    }
+
+    function renderBenefitsTab(card) {
+        const box = $('tab-benefits');
+        clear(box);
+
+        // 혜택 찾기 / 대안 / 직접 추가
+        const act = h('div', 'space-y-3');
+        const row1 = h('div', 'flex flex-wrap gap-2');
+        const searching = !!(aiTask && aiTask.type === 'search' && aiTask.cardId === card.id);
+        const searchBtn = button(searching ? '찾는 중…' : '혜택 찾기(웹)', BTN_PRIMARY, () => runSearch(card), 'search');
+        searchBtn.disabled = !!aiTask || !settings().ai_configured;
+        row1.appendChild(searchBtn);
+        row1.appendChild(button('또는 상품설명서 PDF 올리기', BTN_SECOND, () => setTab('docs'), 'file-up'));
+        act.appendChild(row1);
+        const row2 = h('div', 'flex flex-wrap gap-2');
+        row2.appendChild(button('직접 추가', BTN_SECOND, () => openBenefitForm(card, null), 'plus'));
+        act.appendChild(row2);
+
+        const info = [];
+        if (settings().search_model) info.push('검색 모델: ' + settings().search_model);
+        if (remaining('search') !== null) info.push('오늘 웹 검색 ' + remaining('search') + '회 남음');
+        if (info.length) act.appendChild(h('p', 'text-xs text-gray-400 break-words', info.join(' · ')));
+        const why = aiDisabledReason();
+        if (why) act.appendChild(h('p', 'text-xs text-amber-700 dark:text-amber-300 break-words', why));
+        box.appendChild(act);
+
+        if (searching) box.appendChild(progressBlock('웹에서 혜택을 찾는 중… (최대 1분 30초)'));
+
+        // 502 search_unavailable 안내 (무료 등급에서 자주 나올 수 있음)
+        const notice = searchNotice[card.id];
+        if (notice) {
+            const n = h('div', 'p-4 rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-300 dark:border-amber-800/40 space-y-2');
+            n.setAttribute('role', 'alert');
+            n.appendChild(h('p', 'text-sm text-amber-800 dark:text-amber-200 break-words', notice.message));
+            if (notice.model) n.appendChild(h('p', 'text-xs text-amber-700/80 dark:text-amber-300/80 break-words', '검색 모델: ' + notice.model));
+            const nr = h('div', 'flex flex-wrap gap-2');
+            nr.appendChild(button('상품설명서 PDF 올리기', BTN_PRIMARY, () => setTab('docs'), 'file-up'));
+            nr.appendChild(button('닫기', BTN_SECOND, () => { delete searchNotice[card.id]; renderDetail(card); if (window.lucide) lucide.createIcons(); }));
+            n.appendChild(nr);
+            box.appendChild(n);
+        }
+
+        // 확인 대기 초안
+        (card.drafts || []).forEach((d) => box.appendChild(draftBanner(card, d)));
+
+        // stale 안내
+        const staleCount = (card.benefits || []).filter((b) => b.stale).length;
+        if (staleCount > 0) {
+            const s = h('div', 'p-3 rounded-xl bg-sky-50 dark:bg-sky-900/20 border border-sky-200 dark:border-sky-800/40 text-sm text-sky-800 dark:text-sky-200 flex flex-wrap items-center gap-2');
+            s.appendChild(h('span', 'flex-1 min-w-0 break-words', '혜택이 바뀌었을 수 있어요 — 확인한 지 오래된 혜택이 ' + staleCount + '건 있습니다.'));
+            const again = button('다시 찾기', BTN_SECOND, () => runSearch(card), 'refresh-cw');
+            again.disabled = !!aiTask || !settings().ai_configured;
+            s.appendChild(again);
+            box.appendChild(s);
+        }
+
+        // 혜택 목록 (카테고리별 묶음)
+        const list = h('div', 'space-y-5');
+        const benefits = card.benefits || [];
+        if (benefits.length === 0) {
+            list.appendChild(h('p', 'text-sm text-gray-400 py-2', '저장된 혜택이 없습니다. [혜택 찾기(웹)]나 상품설명서 업로드로 초안을 만들고, 확인한 것만 저장하세요.'));
+        } else {
+            const groups = [];
+            const byCat = {};
+            benefits.forEach((b) => {
+                if (!byCat[b.category]) { byCat[b.category] = []; groups.push(b.category); }
+                byCat[b.category].push(b);
+            });
+            groups.forEach((cat) => {
+                const sec = h('div', 'space-y-2');
+                sec.appendChild(h('h4', 'text-xs font-bold text-gray-400 uppercase tracking-widest break-words', catLabel(cat)));
+                byCat[cat].forEach((b) => sec.appendChild(benefitRow(b, card)));
+                list.appendChild(sec);
+            });
+        }
+        box.appendChild(list);
+    }
+
+    function draftBanner(card, d) {
+        const row = h('div', 'p-4 rounded-xl bg-blue-50 dark:bg-blue-900/20 border border-blue-100 dark:border-blue-800/40 flex flex-wrap items-center gap-3');
+        const info = h('div', 'flex-1 min-w-0');
+        const kind = d.kind === 'document' ? '문서에서 찾은' : '웹에서 찾은';
+        const what = d.state === 'raw' ? '조사 요약만 있음(항목 정리 전)' : (d.item_count + '건');
+        info.appendChild(h('p', 'text-sm font-bold break-words', '확인 대기: ' + kind + ' 혜택 ' + what));
+        const left = dayDiff(data.today, d.expires_at);
+        info.appendChild(h('p', 'text-xs text-gray-500 dark:text-gray-400', (d.created_at || '').slice(0, 16)
+            + (left !== null ? ' · ' + (left <= 0 ? '오늘' : left + '일 후') + ' 자동 삭제' : '')));
+        row.appendChild(info);
+        row.appendChild(button('확인하기', BTN_PRIMARY, () => openDraftById(card, d.id)));
+        return row;
+    }
+
+    function benefitRow(b, card) {
+        const row = h('div', 'p-4 rounded-xl border border-gray-100 dark:border-dark-border/60 bg-gray-50/60 dark:bg-dark-card/30');
+        const top = h('div', 'flex items-center gap-2 flex-wrap');
+        top.appendChild(h('span', 'font-bold break-words min-w-0', b.merchant || '전 가맹점/미지정'));
+        top.appendChild(h('span', 'px-2 py-0.5 rounded-full text-[11px] font-bold bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300', typeLabel(b.benefit_type)));
+        if (b.rate_text) top.appendChild(h('span', 'text-sm font-bold text-blue-600 dark:text-blue-400 break-words', b.rate_text));
+        row.appendChild(top);
+
+        const facts = [];
+        if (b.monthly_cap_text) facts.push('한도 ' + b.monthly_cap_text);
+        if (isNum(b.min_prev_month_spend_krw)) facts.push(b.min_prev_month_spend_krw === 0 ? '전월실적 없음' : '전월실적 ' + fmtWon(b.min_prev_month_spend_krw) + ' 이상');
+        if (facts.length) row.appendChild(h('p', 'mt-1.5 text-sm text-gray-600 dark:text-gray-300 break-words', facts.join(' · ')));
+
+        if (b.conditions) {
+            const det = h('details', 'mt-1.5');
+            det.appendChild(h('summary', 'cursor-pointer text-xs text-gray-500 dark:text-gray-400 min-h-[32px] flex items-center', '조건 보기'));
+            det.appendChild(h('p', 'mt-1 text-sm text-gray-700 dark:text-gray-200 whitespace-pre-wrap break-words', b.conditions));
+            row.appendChild(det);
+        }
+        if (b.memo) row.appendChild(h('p', 'mt-1.5 text-xs text-gray-500 dark:text-gray-400 whitespace-pre-wrap break-words', '메모: ' + b.memo));
+
+        // 출처
+        const src = h('div', 'mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-500 dark:text-gray-400');
+        const typeText = b.source_type === 'document' ? '문서' : (b.source_type === 'web' ? '웹 검색' : '직접 입력');
+        src.appendChild(h('span', null, typeText));
+        if (b.source_type === 'document') {
+            const alive = (card.documents || []).some((d) => d.id === b.source_doc_id);
+            let t = '';
+            if ((b.source_pages || []).length) t += 'p.' + b.source_pages.join(', ');
+            if (!alive) t += (t ? ' ' : '') + '(문서 삭제됨)';
+            if (t) src.appendChild(h('span', null, t));
+        }
+        (b.sources || []).forEach((s) => src.appendChild(sourceLink(s.title, s.url, 'text-blue-600 dark:text-blue-400 underline break-all')));
+        row.appendChild(src);
+
+        const meta = h('p', 'mt-1 text-[11px] text-gray-400', '확인 ' + dateOnly(b.confirmed_at));
+        if (b.stale) meta.appendChild(h('span', 'ml-2 text-amber-600 dark:text-amber-400 font-bold', '다시 확인 권장'));
+        row.appendChild(meta);
+
+        const acts = h('div', 'mt-2 flex flex-wrap gap-2');
+        acts.appendChild(button('수정', BTN_SECOND, () => openBenefitForm(card, b)));
+        const del = button('삭제', BTN_DANGER_TEXT, null);
+        del.addEventListener('click', () => deleteBenefit(b, del));
+        acts.appendChild(del);
+        row.appendChild(acts);
+        return row;
+    }
+
+    async function deleteBenefit(b, btn) {
+        btn.disabled = true;
+        const r = await api('DELETE', BEN_API + '/' + encodeURIComponent(b.id));
+        btn.disabled = false;
+        if (!r.ok) {
+            toast(reasonText(r), { error: true });
+            if (r.body && ['already_deleted', 'not_found'].indexOf(r.body.reason) >= 0) await reload();
+            return;
+        }
+        await reload();
+        toast('혜택을 휴지통으로 옮겼습니다.', { undo: () => restoreBenefit(b.id) });
+    }
+    async function restoreBenefit(id, btn) {
+        if (btn) btn.disabled = true;
+        const r = await api('POST', BEN_API + '/' + encodeURIComponent(id) + '/restore');
+        if (btn) btn.disabled = false;
+        if (!r.ok) {
+            toast(reasonText(r), { error: true });
+            if (r.body && ['not_deleted', 'not_found'].indexOf(r.body.reason) >= 0) await reload();
+            return;
+        }
+        await reload();
+        toast('혜택을 복원했습니다.');
+    }
+
+    // ---- 웹 혜택 찾기 ----
+    async function runSearch(card) {
+        if (aiTask) { toast('다른 AI 작업이 진행 중입니다. 끝난 뒤 다시 시도하세요.', { error: true }); return; }
+        if (!settings().ai_configured) { toast(REASON_TEXT.ai_not_configured, { error: true }); return; }
+        delete searchNotice[card.id];
+        aiTask = { type: 'search', cardId: card.id, startedAt: Date.now() };
+        render();
+        const r = await api('POST', API + '/' + encodeURIComponent(card.id) + '/benefit_search', {});
+        aiTask = null;
+        if (r.ok) {
+            await reload();
+            toast(r.body.structured ? '혜택 초안을 만들었습니다. 확인하고 저장하세요.' : '조사 요약만 가져왔습니다. [다시 정리하기]를 눌러 보세요.');
+            showReview(r.body.draft, card.id);
+            return;
+        }
+        if (r.body && r.body.reason === 'search_unavailable') {
+            searchNotice[card.id] = { message: r.body.message || reasonText(r), model: r.body.search_model || '' };
+        } else {
+            toast(reasonText(r), { error: true, ms: 7000 });
+            if (r.body && ['card_deleted', 'not_found'].indexOf(r.body.reason) >= 0) { await reload(); return; }
+        }
+        await reload();
+    }
+
+    // ============================================================
+    // 8. 문서 탭
+    // ============================================================
+    function renderDocsTab(card) {
+        const prog = $('doc-ai-progress');
+        clear(prog);
+        const extracting = !!(aiTask && aiTask.type === 'extract' && aiTask.cardId === card.id);
+        if (extracting) prog.appendChild(progressBlock('문서에서 혜택을 정리하는 중…'));
+
+        const list = $('doc-list');
+        clear(list);
+        const docs = card.documents || [];
+        if (docs.length === 0) {
+            list.appendChild(h('p', 'text-sm text-gray-400 py-2', '올린 문서가 없습니다. 카드 상품설명서(PDF)를 올리면 그 안의 혜택을 정리할 수 있고, 질문의 근거로도 쓰입니다.'));
+            return;
+        }
+        docs.forEach((d) => list.appendChild(docRow(card, d)));
+    }
+
+    function docRow(card, d) {
+        const row = h('div', 'p-4 rounded-xl border border-gray-100 dark:border-dark-border/60 bg-gray-50/60 dark:bg-dark-card/30');
+        const top = h('div', 'flex items-center gap-2 flex-wrap');
+        top.appendChild(h('span', 'font-bold break-words min-w-0', d.display_name));
+        top.appendChild(h('span', 'px-2 py-0.5 rounded-full text-[11px] font-bold bg-gray-200 text-gray-600 dark:bg-gray-700 dark:text-gray-300 uppercase', d.file_type));
+        row.appendChild(top);
+        const facts = [];
+        if (isNum(d.page_count)) facts.push(d.page_count + '쪽');
+        if (isNum(d.char_count)) facts.push(fmtNum(d.char_count) + '자');
+        if (d.masked_count > 0) facts.push('카드번호 등 ' + d.masked_count + '곳 가림');
+        facts.push((d.created_at || '').slice(0, 10) + ' 업로드');
+        row.appendChild(h('p', 'mt-1.5 text-xs text-gray-500 dark:text-gray-400 break-words', facts.join(' · ')));
+        if (d.text_missing) {
+            row.appendChild(h('p', 'mt-1.5 text-xs text-red-600 dark:text-red-400 break-words', '글자 파일이 없거나 깨졌습니다. 이 문서는 질문·혜택 정리에 쓰이지 않습니다. 삭제 후 다시 올려 주세요.'));
+        }
+        const acts = h('div', 'mt-3 flex flex-wrap gap-2');
+        acts.appendChild(button('텍스트 보기', BTN_SECOND, () => openDocText(d), 'file-text'));
+        const ex = button('이 문서로 혜택 추출', BTN_PRIMARY, () => runExtract(card, d), 'wand-sparkles');
+        ex.disabled = !!aiTask || !settings().ai_configured || !!d.text_missing;
+        acts.appendChild(ex);
+        const del = button('삭제', BTN_DANGER_TEXT, null);
+        del.addEventListener('click', () => deleteDoc(d, del));
+        acts.appendChild(del);
+        row.appendChild(acts);
+        if (remaining('extract') !== null && !acts.querySelector('[data-extract-left]')) {
+            const left = h('p', 'mt-2 text-[11px] text-gray-400', '오늘 문서 정리 ' + remaining('extract') + '회 남음');
+            row.appendChild(left);
+        }
+        return row;
+    }
+
+    async function runExtract(card, doc) {
+        if (aiTask) { toast('다른 AI 작업이 진행 중입니다. 끝난 뒤 다시 시도하세요.', { error: true }); return; }
+        aiTask = { type: 'extract', cardId: card.id, startedAt: Date.now() };
+        render();
+        const r = await api('POST', API + '/' + encodeURIComponent(card.id) + '/benefit_extract', { doc_id: doc.id });
+        aiTask = null;
+        if (r.ok) {
+            await reload();
+            toast('혜택 초안을 만들었습니다. 확인하고 저장하세요.');
+            showReview(r.body.draft, card.id);
+            return;
+        }
+        toast(reasonText(r), { error: true, ms: 7000 });
+        await reload();
+    }
+
+    async function deleteDoc(d, btn) {
+        btn.disabled = true;
+        const r = await api('DELETE', DOC_API + '/' + encodeURIComponent(d.id));
+        btn.disabled = false;
+        if (!r.ok) {
+            toast(reasonText(r), { error: true });
+            if (r.body && ['already_deleted', 'not_found'].indexOf(r.body.reason) >= 0) await reload();
+            return;
+        }
+        await reload();
+        toast('문서를 휴지통으로 옮겼습니다.', { undo: () => restoreDoc(d.id) });
+    }
+    async function restoreDoc(id, btn) {
+        if (btn) btn.disabled = true;
+        const r = await api('POST', DOC_API + '/' + encodeURIComponent(id) + '/restore');
+        if (btn) btn.disabled = false;
+        if (!r.ok) {
+            toast(reasonText(r), { error: true });
+            if (r.body && ['not_deleted', 'not_found'].indexOf(r.body.reason) >= 0) await reload();
+            return;
+        }
+        await reload();
+        toast('문서를 복원했습니다.');
+    }
+
+    // ---- 업로드 ----
+    let uploadBusy = false;
+    function setUploadMsg(text, isError) {
+        const m = $('doc-upload-msg');
+        m.textContent = text || '';
+        m.className = 'text-sm break-words ' + (isError ? 'text-red-600 dark:text-red-400' : 'text-green-700 dark:text-green-400') + (text ? '' : ' hidden');
+    }
+
+    $('doc-upload-btn').addEventListener('click', async () => {
+        const card = currentCard();
+        if (!card || uploadBusy) return;
+        const input = $('doc-file');
+        const file = input.files && input.files[0];
+        setUploadMsg('', false);
+        if (!file) { setUploadMsg(REASON_TEXT.missing_file, true); return; }
+        const lower = file.name.toLowerCase();
+        if (!(lower.endsWith('.pdf') || lower.endsWith('.txt'))) { setUploadMsg(REASON_TEXT.invalid_file_type, true); return; }
+        const maxBytes = settings().max_upload_bytes || 10485760;
+        if (file.size > maxBytes) { setUploadMsg(REASON_TEXT.file_too_large, true); return; }
+
+        uploadBusy = true;
+        $('doc-upload-btn').disabled = true;
+        show($('doc-upload-progress'), true);
+        const fd = new FormData();
+        fd.append('file', file);
+        const r = await apiForm(API + '/' + encodeURIComponent(card.id) + '/documents', fd);
+        uploadBusy = false;
+        $('doc-upload-btn').disabled = false;
+        show($('doc-upload-progress'), false);
+
+        if (!r.ok) {
+            const b = r.body || {};
+            if (r.status === 413) setUploadMsg(REASON_TEXT.file_too_large, true);
+            else if (b.reason === 'duplicate_document') setUploadMsg(REASON_TEXT.duplicate_document, true);
+            else setUploadMsg(reasonText(r), true);
+            if (b.reason === 'card_deleted' || b.reason === 'not_found') await reload();
+            return;
+        }
+        input.value = '';
+        const doc = r.body.document || {};
+        let msg = '「' + (doc.display_name || file.name) + '」을 올렸습니다.';
+        if (isNum(doc.page_count)) msg += ' ' + doc.page_count + '쪽';
+        if (isNum(doc.char_count)) msg += ' · ' + fmtNum(doc.char_count) + '자';
+        if (r.body.masked_count > 0) msg += ' · 카드번호로 보이는 숫자 ' + r.body.masked_count + '곳을 가렸습니다.';
+        if (r.body.truncated) msg += ' · 글이 너무 길어 앞부분만 사용합니다.';
+        await reload();
+        setUploadMsg(msg, false);
+        toast('문서를 올렸습니다.');
+    });
+
+    // ---- 텍스트 보기 ----
+    async function openDocText(d) {
+        $('text-modal-title').textContent = d.display_name;
+        $('text-modal-sub').textContent = '카드번호로 보이는 숫자는 가려진 상태로 저장된 글입니다.';
+        const body = $('text-modal-body');
+        clear(body);
+        body.appendChild(h('p', 'text-sm text-gray-400', '불러오는 중...'));
+        showDialog('text-modal');
+        const r = await api('GET', DOC_API + '/' + encodeURIComponent(d.id));
+        clear(body);
+        if (!r.ok) { body.appendChild(h('p', 'text-sm text-red-500', reasonText(r))); return; }
+        const chunks = r.body.chunks || [];
+        if (!chunks.length) {
+            body.appendChild(h('p', 'text-sm text-gray-400', '표시할 글이 없습니다(글자 파일이 없거나 비어 있습니다).'));
+            return;
+        }
+        const PAGE = 30;
+        let shown = 0;
+        const moreWrap = h('div');
+        const addMore = () => {
+            const end = Math.min(shown + PAGE, chunks.length);
+            for (; shown < end; shown++) {
+                const c = chunks[shown];
+                const blk = h('div', 'p-3 rounded-xl bg-gray-50 dark:bg-dark-card/40');
+                blk.appendChild(h('p', 'text-[11px] font-bold text-gray-400 mb-1', 'p.' + c.page + ' · #' + c.i));
+                blk.appendChild(h('p', 'text-sm whitespace-pre-wrap break-words', c.text));
+                body.insertBefore(blk, moreWrap);
+            }
+            clear(moreWrap);
+            if (shown < chunks.length) {
+                moreWrap.appendChild(button('더 보기 (' + (chunks.length - shown) + '조각 남음)', BTN_SECOND, addMore));
+            }
+        };
+        body.appendChild(moreWrap);
+        addMore();
+    }
+
+    // ============================================================
+    // 9. 질문 (텍스트 RAG) — 전체('all') 또는 카드 1장(cardId)
+    // ============================================================
+    function renderAskTab(card) {
+        const box = $('tab-ask');
+        clear(box);
+        box.appendChild(buildAsk(card.id, card.id));
+    }
+
+    function buildAsk(key, cardId) {
+        const st = askState[key] || (askState[key] = { q: '', result: null, error: '' });
+        const root = h('div', 'space-y-3');
+        const title = h('h3', 'text-lg font-bold flex items-center gap-2');
+        title.appendChild(icon('sparkles', 'w-5 h-5 text-blue-500'));
+        title.appendChild(document.createTextNode(cardId ? '이 카드에 대해 물어보기' : '어디서 뭘 쓸까?'));
+        root.appendChild(title);
+        root.appendChild(h('p', 'text-xs text-gray-500 dark:text-gray-400', '저장한(확인을 마친) 혜택과 올린 문서만 근거로 답합니다. 웹 검색은 쓰지 않습니다.'));
+
+        const configured = !!settings().ai_configured;
+        const asking = !!(aiTask && aiTask.type === 'ask' && aiTask.key === key);
+        const form = h('form', 'space-y-2');
+        form.noValidate = true;
+        form.setAttribute('autocomplete', 'off');
+        const lab = h('label', 'sr-only', '질문');
+        const ta = h('textarea', INPUT + ' resize-y');
+        ta.id = 'ask-q-' + key;
+        lab.setAttribute('for', ta.id);
+        ta.rows = 2;
+        ta.maxLength = 300;
+        ta.setAttribute('autocomplete', 'off');
+        ta.placeholder = cardId ? '예: 이 카드로 스타벅스에서 얼마나 할인돼?' : '예: 스타벅스에서 뭐로 결제하면 제일 좋아?';
+        ta.value = st.q;
+        ta.disabled = !configured;
+        guardInput(ta);
+        ta.addEventListener('input', () => { st.q = ta.value; });
+        form.appendChild(lab);
+        form.appendChild(ta);
+        const rowEl = h('div', 'flex flex-wrap items-center gap-3');
+        const sub = button(asking ? '답변 만드는 중…' : '물어보기', BTN_PRIMARY, null, 'send');
+        sub.type = 'submit';
+        sub.disabled = !configured || !!aiTask;
+        rowEl.appendChild(sub);
+        if (remaining('ask') !== null) rowEl.appendChild(h('span', 'text-xs text-gray-400', '오늘 질문 ' + remaining('ask') + '회 남음'));
+        form.appendChild(rowEl);
+        if (!configured) form.appendChild(h('p', 'text-xs text-amber-700 dark:text-amber-300', 'Gemini API 키가 설정되지 않아 질문을 쓸 수 없습니다.'));
+        form.addEventListener('submit', (e) => { e.preventDefault(); runAsk(key, cardId); });
+        root.appendChild(form);
+
+        if (asking) root.appendChild(progressBlock('저장된 자료로 답변을 만드는 중…'));
+        const ans = h('div', 'space-y-3');
+        askBoxes[key] = ans;
+        fillAnswer(ans, st);
+        root.appendChild(ans);
+        return root;
+    }
+
+    function fillAnswer(ans, st) {
+        clear(ans);
+        if (st.error) {
+            const e = h('p', 'p-3 rounded-xl bg-red-50 dark:bg-red-900/20 text-sm text-red-700 dark:text-red-300 break-words', st.error);
+            e.setAttribute('role', 'alert');
+            ans.appendChild(e);
+        }
+        const res = st.result;
+        if (!res) return;
+        const insufficient = !!res.insufficient;
+        const card = h('div', 'p-4 rounded-xl border space-y-3 ' + (insufficient
+            ? 'bg-gray-50 dark:bg-dark-card/40 border-gray-200 dark:border-dark-border'
+            : 'bg-blue-50/60 dark:bg-blue-900/10 border-blue-100 dark:border-blue-800/40'));
+        if (insufficient) card.appendChild(h('p', 'text-xs font-bold text-gray-500 dark:text-gray-400', '저장된 자료만으로는 답하기 어렵습니다'));
+        card.appendChild(h('p', 'text-sm whitespace-pre-wrap break-words', res.answer || ''));
+
+        const rec = res.recommended_cards || [];
+        if (rec.length) {
+            const chips = h('div', 'flex flex-wrap gap-2');
+            chips.appendChild(h('span', 'text-xs font-bold text-gray-400 self-center', '추천'));
+            rec.forEach((c) => {
+                const b = h('button', 'px-3 min-h-[36px] rounded-full text-xs font-bold bg-white dark:bg-dark-card border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 break-words text-left', (c.issuer || '') + ' ' + (c.name || ''));
+                b.type = 'button';
+                if (cardById(c.id)) b.addEventListener('click', () => openCard(c.id, 'benefits'));
+                chips.appendChild(b);
+            });
+            card.appendChild(chips);
+        }
+
+        const cites = res.citations || [];
+        if (cites.length === 0 && !insufficient) {
+            card.appendChild(h('p', 'text-xs font-bold text-amber-700 dark:text-amber-300', '근거 없이 생성된 답변 — 확인 필요'));
+        }
+        if (cites.length) {
+            const sec = h('div', 'space-y-1.5');
+            sec.appendChild(h('p', 'text-xs font-bold text-gray-400 uppercase tracking-widest', '근거'));
+            cites.forEach((c) => {
+                if (c.kind === 'doc') {
+                    const det = h('details', 'text-sm');
+                    det.appendChild(h('summary', 'cursor-pointer min-h-[32px] flex items-center break-words',
+                        (c.doc_name || '문서') + (c.page ? ' p.' + c.page : '')));
+                    det.appendChild(h('p', 'mt-1 text-xs text-gray-600 dark:text-gray-300 whitespace-pre-wrap break-words', c.excerpt || ''));
+                    sec.appendChild(det);
+                } else {
+                    sec.appendChild(h('p', 'text-sm break-words', '혜택 · ' + (c.card_name ? c.card_name + ' · ' : '') + (c.label || '')));
+                }
+            });
+            card.appendChild(sec);
+        }
+        if (res.used) card.appendChild(h('p', 'text-[11px] text-gray-400', '사용한 자료: 혜택 ' + (res.used.benefits || 0) + '건 · 문서 조각 ' + (res.used.chunks || 0) + '개'));
+        ans.appendChild(card);
+    }
+
+    async function runAsk(key, cardId) {
+        const st = askState[key];
+        const q = (st.q || '').trim();
+        if (!q) { toast('질문을 입력하세요.', { error: true }); return; }
+        const kind = sensitiveKind(q);
+        if (kind) { toast(kind === 'card_number_like' ? MSG_CARD_NUMBER : MSG_SECRET, { error: true, ms: 6000 }); return; }
+        if (aiTask) { toast('다른 AI 작업이 진행 중입니다. 끝난 뒤 다시 시도하세요.', { error: true }); return; }
+        aiTask = { type: 'ask', key: key, startedAt: Date.now() };
+        st.error = '';
+        render();
+        const r = await api('POST', API + '/ask', { question: q, card_id: cardId });
+        aiTask = null;
+        if (r.ok) { st.result = r.body; st.error = ''; }
+        else { st.result = null; st.error = reasonText(r); }
+        await reload();
+    }
+
+    // ============================================================
+    // 10. 카드 추가/편집 폼 (끝 4자리만 — 전체 번호·CVC·비밀번호 칸 없음)
+    // ============================================================
+    let cardEditing = null;
+    let cardBusy = false;
+
+    function fillOptions(sel, items, selected) {
+        clear(sel);
+        items.forEach((it) => {
+            const o = h('option', null, it.label);
+            o.value = it.value;
+            sel.appendChild(o);
+        });
+        sel.value = selected;
+    }
+
+    function openCardForm(card, focusExpiry) {
+        cardEditing = card ? card.id : null;
+        clearErrors($('card-form'));
+        $('card-modal-title').textContent = card ? (focusExpiry ? '만료월 갱신' : '카드 편집') : '카드 추가';
+        // 카드사 추천 목록
+        const dl = $('cf-issuer-list');
+        clear(dl);
+        (data.issuer_suggestions || []).forEach((s) => { const o = document.createElement('option'); o.value = s; dl.appendChild(o); });
+        $('cf-issuer').value = card ? card.issuer : '';
+        $('cf-name').value = card ? card.name : '';
+        $('cf-last4').value = card ? (card.last4 || '') : '';
+        $('cf-memo').value = card ? (card.memo || '') : '';
+
+        // 만료 연/월
+        const thisYear = Number((data.today || '').slice(0, 4)) || new Date().getFullYear();
+        let selYear = '', selMonth = '';
+        if (card && card.expiry_ym) { selYear = card.expiry_ym.slice(0, 4); selMonth = card.expiry_ym.slice(5, 7); }
+        const years = [{ value: '', label: '없음' }];
+        const yMin = Math.min(thisYear - 5, selYear ? Number(selYear) : thisYear - 5);
+        for (let y = yMin; y <= thisYear + 20; y++) years.push({ value: String(y), label: y + '년' });
+        fillOptions($('cf-expiry_ym'), years, selYear);
+        const months = [{ value: '', label: '월' }];
+        for (let m = 1; m <= 12; m++) months.push({ value: (m < 10 ? '0' : '') + m, label: m + '월' });
+        fillOptions($('cf-expiry_m'), months, selMonth);
+
+        // 결제일
+        const days = [{ value: '', label: '없음' }];
+        for (let d = 1; d <= 31; d++) days.push({ value: String(d), label: '매월 ' + d + '일' });
+        fillOptions($('cf-payment_day'), days, card && isNum(card.payment_day) ? String(card.payment_day) : '');
+
+        $('cf-submit').disabled = false;
+        showDialog('card-modal', focusExpiry ? 'cf-expiry_ym' : 'cf-issuer');
+    }
+
+    ['cf-issuer', 'cf-name', 'cf-memo'].forEach((id) => guardInput($(id)));
+    setupLast4($('cf-last4'));
+
+    $('card-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (cardBusy) return;
+        clearErrors($('card-form'));
+        const errors = {};
+        const issuer = $('cf-issuer').value.trim();
+        const name = $('cf-name').value.trim();
+        if (!issuer) errors.issuer = '카드사를 입력하세요.';
+        if (!name) errors.name = '카드명을 입력하세요.';
+        const last4 = $('cf-last4').value.trim();
+        if (last4 && !/^[0-9]{4}$/.test(last4)) errors.last4 = '끝 4자리는 숫자 4개여야 합니다.';
+        const ey = $('cf-expiry_ym').value, em = $('cf-expiry_m').value;
+        let expiry = null;
+        if (ey || em) {
+            if (ey && em) expiry = ey + '-' + em;
+            else errors.expiry_ym = '연도와 월을 모두 선택하세요(둘 다 비우면 만료월 없음).';
+        }
+        const payDay = $('cf-payment_day').value ? Number($('cf-payment_day').value) : null;
+        const payload = { issuer: issuer, name: name, last4: last4, expiry_ym: expiry, payment_day: payDay, memo: $('cf-memo').value };
+        const kind = findSensitive(payload);
+        if (kind) { setErr('cf-error', kind === 'card_number_like' ? MSG_CARD_NUMBER : MSG_SECRET); return; }
+        if (applyClientErrors('cf', errors)) return;
+
+        cardBusy = true;
+        $('cf-submit').disabled = true;
+        const wasEditing = !!cardEditing;
+        const r = wasEditing
+            ? await api('PUT', API + '/' + encodeURIComponent(cardEditing), payload)
+            : await api('POST', API, payload);
+        cardBusy = false;
+        $('cf-submit').disabled = false;
+        if (!r.ok) { showServerError('cf', r); return; }
+        hideDialog('card-modal');
+        await reload();
+        toast(wasEditing ? '카드 정보를 저장했습니다.' : '카드를 등록했습니다. [혜택 찾기(웹)]로 혜택을 찾아 보세요.');
+        if (!wasEditing && r.body.card && r.body.card.id) openCard(r.body.card.id, 'benefits');
+    });
+
+    // ============================================================
+    // 11. 혜택 직접 추가/수정 + 출처 편집기
+    // ============================================================
+    // 출처 편집기: [{title, url}] 목록. edited 가 false 면 호출한 쪽이 sources 를 보내지 않는다.
+    function sourceEditor(initial, errId) {
+        const state = { list: (initial || []).map((s) => ({ title: s.title || '', url: s.url || '' })), edited: false };
+        const root = h('div', 'space-y-2');
+        const rows = h('div', 'space-y-2');
+        const err = h('p', 'hidden text-xs text-red-500');
+        err.id = errId || '';
+        err.setAttribute('data-err', '');
+        function redraw() {
+            clear(rows);
+            state.list.forEach((s, i) => {
+                const r = h('div', 'p-3 rounded-xl bg-white dark:bg-dark-card/60 border border-gray-200 dark:border-dark-border space-y-2');
+                const t = h('input', INPUT + ' !py-2 !text-sm');
+                t.type = 'text'; t.maxLength = 100; t.placeholder = '출처 이름 (예: 신한카드 공식)'; t.value = s.title;
+                t.setAttribute('autocomplete', 'off');
+                t.setAttribute('aria-label', '출처 이름');
+                t.addEventListener('input', () => { s.title = t.value; state.edited = true; });
+                guardInput(t);
+                const u = h('input', INPUT + ' !py-2 !text-sm');
+                u.type = 'url'; u.maxLength = 2000; u.placeholder = 'https://…'; u.value = s.url;
+                u.setAttribute('autocomplete', 'off');
+                u.setAttribute('inputmode', 'url');
+                u.setAttribute('aria-label', '출처 주소');
+                u.addEventListener('input', () => { s.url = u.value; state.edited = true; });
+                const rm = button('삭제', BTN_DANGER_TEXT + ' !min-h-[36px]', () => { state.list.splice(i, 1); state.edited = true; redraw(); });
+                const line = h('div', 'flex items-center justify-between gap-2');
+                const link = safeHttps(s.url) ? sourceLink('열기', s.url, 'text-xs text-blue-600 dark:text-blue-400 underline') : h('span', 'text-[11px] text-gray-400', 'https:// 주소만 링크로 열립니다');
+                line.appendChild(link);
+                line.appendChild(rm);
+                r.appendChild(t); r.appendChild(u); r.appendChild(line);
+                rows.appendChild(r);
+            });
+        }
+        redraw();
+        root.appendChild(rows);
+        root.appendChild(err);
+        root.appendChild(button('출처 추가', BTN_SECOND + ' !min-h-[40px]', () => {
+            if (state.list.length >= 8) { toast('출처는 최대 8개까지입니다.', { error: true }); return; }
+            state.list.push({ title: '', url: '' });
+            state.edited = true;
+            redraw();
+        }, 'plus'));
+        return {
+            el: root, errEl: err,
+            edited: () => state.edited,
+            // 제목이 비면 주소의 도메인을 쓴다. 검사 실패 시 {error} 를 돌려준다.
+            get: () => {
+                const out = [];
+                for (const s of state.list) {
+                    const url = s.url.trim(), title = s.title.trim();
+                    if (!url && !title) continue;
+                    if (!safeHttps(url) || /\s/.test(url)) return { error: DETAIL_TEXT.invalid_url };
+                    const host = /^https:\/\/([^\/?#]+)/.exec(url);
+                    out.push({ title: title || (host ? host[1] : '출처'), url: url });
+                }
+                return { list: out };
+            }
+        };
+    }
+
+    function labeled(text, el, hint) {
+        const w = h('div');
+        const l = h('label', 'block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5', text);
+        if (el.id) l.setAttribute('for', el.id);
+        w.appendChild(l);
+        w.appendChild(el);
+        if (hint) w.appendChild(h('p', 'text-[11px] text-gray-400 mt-1', hint));
+        return w;
+    }
+    function textInput(id, max, placeholder, value) {
+        const i = h('input', INPUT);
+        i.type = 'text'; i.maxLength = max; i.value = value || '';
+        if (id) i.id = id;
+        if (placeholder) i.placeholder = placeholder;
+        i.setAttribute('autocomplete', 'off');
+        guardInput(i);
+        return i;
+    }
+    function areaInput(id, rows, max, value) {
+        const a = h('textarea', INPUT + ' resize-y');
+        a.rows = rows; a.maxLength = max; a.value = value || '';
+        if (id) a.id = id;
+        a.setAttribute('autocomplete', 'off');
+        guardInput(a);
+        return a;
+    }
+    function selectInput(id, items, selected) {
+        const s = h('select', INPUT);
+        if (id) s.id = id;
+        fillOptions(s, items, selected);
+        return s;
+    }
+    function categoryItems(selected) {
+        const items = [];
+        let found = false;
+        (data.categories || []).forEach((c) => {
+            if (c.hidden && c.id !== selected) return;
+            items.push({ value: c.id, label: c.label });
+            if (c.id === selected) found = true;
+        });
+        if (selected && !found) items.push({ value: selected, label: selected });
+        return items;
+    }
+    function typeItems(selected) {
+        const items = (data.benefit_types || []).map((t) => ({ value: t, label: typeLabel(t) }));
+        if (selected && !items.some((i) => i.value === selected)) items.push({ value: selected, label: selected });
+        return items;
+    }
+
+    let benefitEditing = null;   // 수정 중인 혜택 id
+    let benefitCard = null;
+    let benefitBusy = false;
+    let benefitSrc = null;       // 출처 편집기
+
+    function openBenefitForm(card, b) {
+        benefitCard = card;
+        benefitEditing = b ? b.id : null;
+        $('benefit-modal-title').textContent = b ? '혜택 수정' : '혜택 직접 추가';
+        $('benefit-modal-sub').textContent = card.issuer + ' ' + card.name;
+        const body = $('benefit-form-body');
+        clear(body);
+        const g = h('div', 'grid grid-cols-1 sm:grid-cols-2 gap-3');
+        g.appendChild(labeled('분류', selectInput('bf-category', categoryItems(b ? b.category : 'etc'), b ? b.category : 'etc')));
+        g.appendChild(labeled('방식', selectInput('bf-benefit_type', typeItems(b ? b.benefit_type : 'discount'), b ? b.benefit_type : 'discount')));
+        body.appendChild(g);
+        body.appendChild(labeled('가맹점/대상', textInput('bf-merchant', 60, '예: 스타벅스', b ? b.merchant : '')));
+        const g2 = h('div', 'grid grid-cols-1 sm:grid-cols-2 gap-3');
+        g2.appendChild(labeled('할인율·금액', textInput('bf-rate_text', 40, '예: 50%, 1,500원', b ? b.rate_text : '')));
+        g2.appendChild(labeled('한도', textInput('bf-monthly_cap_text', 60, '예: 월 5천원', b ? b.monthly_cap_text : '')));
+        body.appendChild(g2);
+        const prev = h('input', INPUT);
+        prev.id = 'bf-min_prev_month_spend_krw';
+        prev.type = 'number'; prev.inputMode = 'numeric'; prev.step = '1'; prev.min = '0';
+        prev.setAttribute('autocomplete', 'off');
+        prev.placeholder = '예: 300000';
+        prev.value = (b && isNum(b.min_prev_month_spend_krw)) ? b.min_prev_month_spend_krw : '';
+        body.appendChild(labeled('전월실적(원)', prev, '조건 없음이면 0, 모르면 비워 두세요.'));
+        body.appendChild(labeled('조건', areaInput('bf-conditions', 3, 300, b ? b.conditions : '')));
+        body.appendChild(labeled('메모', areaInput('bf-memo', 2, 300, b ? b.memo : '')));
+        benefitSrc = sourceEditor(b ? b.sources : [], 'bf-err-sources');
+        const sw = h('div');
+        sw.appendChild(h('p', 'block text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5', '출처 (https:// 주소만)'));
+        sw.appendChild(benefitSrc.el);
+        body.appendChild(sw);
+        const gen = h('p', 'hidden text-sm text-red-500');
+        gen.id = 'bf-error';
+        gen.setAttribute('data-err', '');
+        body.appendChild(gen);
+        const errBox = h('p', 'hidden text-xs text-red-500');
+        errBox.id = 'bf-err-fields';
+        errBox.setAttribute('data-err', '');
+        body.appendChild(errBox);
+        $('bf-submit').disabled = false;
+        showDialog('benefit-modal', 'bf-merchant');
+    }
+
+    $('benefit-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (benefitBusy || !benefitCard) return;
+        clearErrors($('benefit-form'));
+        const errors = {};
+        const prevRaw = $('bf-min_prev_month_spend_krw').value;
+        const prev = readInt(prevRaw, 0, 100000000, '전월실적', errors, 'min_prev_month_spend_krw');
+        if (Object.keys(errors).length) { setErr('bf-error', Object.keys(errors).map((k) => errors[k]).join(' ')); return; }
+        const payload = {
+            category: $('bf-category').value,
+            benefit_type: $('bf-benefit_type').value,
+            merchant: $('bf-merchant').value.trim(),
+            rate_text: $('bf-rate_text').value.trim(),
+            monthly_cap_text: $('bf-monthly_cap_text').value.trim(),
+            min_prev_month_spend_krw: prev,
+            conditions: $('bf-conditions').value,
+            memo: $('bf-memo').value
+        };
+        if (!benefitEditing || benefitSrc.edited()) {
+            const s = benefitSrc.get();
+            if (s.error) { setErr('bf-err-sources', s.error); return; }
+            payload.sources = s.list;
+        }
+        const kind = findSensitive(payload);
+        if (kind) { setErr('bf-error', kind === 'card_number_like' ? MSG_CARD_NUMBER : MSG_SECRET); return; }
+
+        benefitBusy = true;
+        $('bf-submit').disabled = true;
+        const wasEditing = !!benefitEditing;
+        const r = wasEditing
+            ? await api('PUT', BEN_API + '/' + encodeURIComponent(benefitEditing), payload)
+            : await api('POST', API + '/' + encodeURIComponent(benefitCard.id) + '/benefits', payload);
+        benefitBusy = false;
+        $('bf-submit').disabled = false;
+        if (!r.ok) {
+            const reason = r.body && r.body.reason;
+            if (['card_deleted', 'deleted', 'not_found'].indexOf(reason) >= 0) {
+                hideDialog('benefit-modal');
+                toast(reasonText(r), { error: true });
+                await reload();
+                return;
+            }
+            showServerError('bf', r);
+            return;
+        }
+        hideDialog('benefit-modal');
+        await reload();
+        toast(wasEditing ? '혜택을 수정했습니다.' : '혜택을 추가했습니다.');
+    });
+
+    // ============================================================
+    // 12. 초안 확인 화면 (그라운딩/문서 결과 → 사람이 고쳐 확정)
+    // ============================================================
+    let review = null;           // {draft, cardId, items:[{cb, collect, validate, setError}], busy, discardArmed}
+
+    function closeReview() {
+        review = null;
+        hideDialog('draft-modal');
+    }
+    $('draft-close').addEventListener('click', closeReview);
+
+    async function openDraftById(card, draftId) {
+        const r = await api('GET', DRAFT_API + '/' + encodeURIComponent(draftId));
+        if (!r.ok) {
+            toast(reasonText(r), { error: true });
+            if (r.body && r.body.reason === 'not_found') await reload();
+            return;
+        }
+        showReview(r.body.draft, card.id);
+    }
+
+    function itemSources(d, it) {
+        // 서버가 sources 를 보내지 않았을 때 복사해 줄 출처(= source_refs 로 고른 것)를 미리 보여 주기 위한 목록
+        return (it.source_refs || []).map((n) => (d.sources || []).find((s) => s.n === n)).filter(Boolean)
+            .map((s) => ({ title: s.title, url: s.url }));
+    }
+
+    function buildDraftItem(d, it, idx) {
+        const root = h('div', 'p-4 rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50/60 dark:bg-dark-card/30 space-y-3');
+        const top = h('label', 'flex items-center gap-3 min-h-[44px] cursor-pointer');
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = true;
+        cb.className = 'w-5 h-5 accent-blue-600 flex-shrink-0';
+        top.appendChild(cb);
+        top.appendChild(h('span', 'font-bold text-sm', '항목 ' + (idx + 1)));
+        root.appendChild(top);
+
+        const catSel = selectInput(null, categoryItems(it.category), it.category);
+        const typeSel = selectInput(null, typeItems(it.benefit_type), it.benefit_type);
+        const g = h('div', 'grid grid-cols-1 sm:grid-cols-2 gap-3');
+        g.appendChild(labeled('분류', catSel));
+        g.appendChild(labeled('방식', typeSel));
+        root.appendChild(g);
+        const merchant = textInput(null, 60, '', it.merchant);
+        root.appendChild(labeled('가맹점/대상', merchant));
+        const rate = textInput(null, 40, '', it.rate_text);
+        const cap = textInput(null, 60, '', it.monthly_cap_text);
+        const g2 = h('div', 'grid grid-cols-1 sm:grid-cols-2 gap-3');
+        g2.appendChild(labeled('할인율·금액', rate));
+        g2.appendChild(labeled('한도', cap));
+        root.appendChild(g2);
+        const prev = h('input', INPUT);
+        prev.type = 'number'; prev.inputMode = 'numeric'; prev.step = '1'; prev.min = '0';
+        prev.setAttribute('autocomplete', 'off');
+        prev.value = isNum(it.min_prev_month_spend_krw) ? it.min_prev_month_spend_krw : '';
+        root.appendChild(labeled('전월실적(원)', prev, '빈칸 = 모름, 0 = 조건 없음'));
+        const cond = areaInput(null, 2, 300, it.conditions);
+        root.appendChild(labeled('조건', cond));
+        const memo = areaInput(null, 2, 300, it.memo || '');
+        root.appendChild(labeled('메모', memo));
+
+        // 근거 표시
+        const ev = h('div', 'text-xs text-gray-500 dark:text-gray-400 flex flex-wrap items-center gap-x-3 gap-y-1');
+        let srcEd = null;
+        if (d.kind === 'document') {
+            const pages = (it.source_pages || []);
+            ev.appendChild(h('span', null, '근거: ' + (pages.length ? pages.map((p) => 'p.' + p).join(', ') : '쪽수 정보 없음')));
+        } else {
+            ev.appendChild(h('span', null, '근거:'));
+            const refs = it.source_refs || [];
+            if (!refs.length) ev.appendChild(h('span', 'text-amber-700 dark:text-amber-300 font-bold', '출처 없음 — 직접 확인하세요'));
+            refs.forEach((n) => {
+                const s = (d.sources || []).find((x) => x.n === n);
+                if (s) ev.appendChild(sourceLink('[' + n + '] ' + s.title, s.url, 'text-blue-600 dark:text-blue-400 underline break-all'));
+            });
+        }
+        root.appendChild(ev);
+        if (d.kind !== 'document') {
+            srcEd = sourceEditor(itemSources(d, it), '');
+            const det = h('details');
+            det.appendChild(h('summary', 'cursor-pointer text-xs font-bold text-gray-500 dark:text-gray-400 min-h-[36px] flex items-center', '출처 편집'));
+            const inner = h('div', 'mt-2 space-y-2');
+            inner.appendChild(h('p', 'text-[11px] text-gray-400', '검색 연결 주소는 시간이 지나면 만료될 수 있습니다. 공식 주소(https://)로 바꿔 저장할 수 있습니다. 고치지 않으면 위 근거가 그대로 저장됩니다.'));
+            inner.appendChild(srcEd.el);
+            det.appendChild(inner);
+            root.appendChild(det);
+        }
+        const err = h('p', 'hidden text-xs text-red-500 break-words');
+        err.setAttribute('role', 'alert');
+        root.appendChild(err);
+
+        return {
+            el: root, cb: cb,
+            setError: (msg) => { err.textContent = msg; show(err, !!msg); },
+            // 검증 오류 문구 또는 '' — 서버가 최종 검증한다
+            validate: () => {
+                const errs = {};
+                readInt(prev.value, 0, 100000000, '전월실적', errs, 'p');
+                if (errs.p) return errs.p;
+                if (srcEd && srcEd.edited()) { const s = srcEd.get(); if (s.error) return s.error; }
+                return '';
+            },
+            collect: () => {
+                const out = {
+                    draft_item_id: it.draft_item_id,
+                    category: catSel.value,
+                    benefit_type: typeSel.value,
+                    merchant: merchant.value.trim(),
+                    rate_text: rate.value.trim(),
+                    monthly_cap_text: cap.value.trim(),
+                    min_prev_month_spend_krw: prev.value.trim() === '' ? null : Number(prev.value),
+                    conditions: cond.value,
+                    memo: memo.value
+                };
+                if (srcEd && srcEd.edited()) out.sources = srcEd.get().list;
+                return out;
+            }
+        };
+    }
+
+    function showReview(draft, cardId) {
+        const card = cardById(cardId);
+        review = { draft: draft, cardId: cardId, items: [], busy: false, discardArmed: false };
+        $('draft-title').textContent = draft.state === 'raw' ? '조사 요약 확인' : '혜택 확인';
+        $('draft-sub').textContent = card ? (card.issuer + ' ' + card.name) : '';
+        const body = $('draft-body');
+        clear(body);
+
+        // 안내 영역
+        const notes = h('div', 'space-y-2');
+        notes.appendChild(h('p', 'text-sm text-gray-600 dark:text-gray-300 break-words',
+            'AI가 찾은 초안입니다. 내용을 확인·수정하고 저장한 것만 혜택으로 남습니다. 선택하지 않은 항목은 버려집니다.'));
+        if (draft.partial) notes.appendChild(h('p', 'text-sm font-bold text-amber-700 dark:text-amber-300', '일부만 정리됨 — 응답이 길어 뒤쪽 항목이 빠졌을 수 있습니다.'));
+        if (draft.kind !== 'document' && (draft.sources || []).length === 0) {
+            const w = h('p', 'p-3 rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-300 dark:border-amber-800/40 text-sm font-bold text-amber-800 dark:text-amber-200', '출처를 찾지 못했습니다 — 내용을 직접 확인하세요.');
+            w.setAttribute('role', 'alert');
+            notes.appendChild(w);
+        }
+        if (draft.dropped_items > 0) notes.appendChild(h('p', 'text-xs text-gray-500 dark:text-gray-400', draft.dropped_items + '건은 형식이 맞지 않아 제외했습니다.'));
+        const metaBits = [];
+        if (draft.search_model) metaBits.push('검색 모델: ' + draft.search_model);
+        if (draft.model) metaBits.push('정리 모델: ' + draft.model);
+        if (metaBits.length) notes.appendChild(h('p', 'text-[11px] text-gray-400 break-words', metaBits.join(' · ')));
+        if ((draft.search_queries || []).length) {
+            notes.appendChild(h('p', 'text-[11px] text-gray-400 break-words', '검색어: ' + draft.search_queries.map((q) => '"' + q + '"').join(', ')));
+        }
+        body.appendChild(notes);
+
+        // 조사 요약 원문 (펼침)
+        if (draft.raw_text) {
+            const det = h('details', 'rounded-xl border border-gray-200 dark:border-dark-border');
+            if (draft.state === 'raw') det.open = true;
+            det.appendChild(h('summary', 'cursor-pointer px-4 min-h-[44px] flex items-center text-sm font-bold', '조사 요약 원문 펼치기'));
+            det.appendChild(h('div', 'px-4 pb-4 text-sm whitespace-pre-wrap break-words max-h-80 overflow-y-auto', draft.raw_text));
+            body.appendChild(det);
+        }
+
+        if (draft.state === 'raw') {
+            const p = h('p', 'p-3 rounded-xl bg-gray-100 dark:bg-dark-card text-sm text-gray-600 dark:text-gray-300 break-words',
+                '항목으로 정리하지 못해 조사 요약만 있습니다. [다시 정리하기]는 검색 없이 정리만 다시 시도합니다.');
+            body.appendChild(p);
+        } else {
+            const items = draft.items || [];
+            if (items.length === 0) body.appendChild(h('p', 'text-sm text-gray-400', '정리된 항목이 없습니다. 버리고 다시 시도하거나 직접 추가하세요.'));
+            items.forEach((it, idx) => {
+                const comp = buildDraftItem(draft, it, idx);
+                comp.cb.addEventListener('change', updateReviewFooter);
+                review.items.push(comp);
+                body.appendChild(comp.el);
+            });
+        }
+
+        // 출처 목록 + Google 검색 추천
+        if (draft.kind !== 'document') {
+            const srcs = draft.sources || [];
+            if (srcs.length) {
+                const sec = h('div', 'space-y-1.5');
+                sec.appendChild(h('p', 'text-xs font-bold text-gray-400 uppercase tracking-widest', '출처 목록'));
+                srcs.forEach((s) => {
+                    const line = h('p', 'text-sm break-words');
+                    line.appendChild(document.createTextNode('[' + s.n + '] '));
+                    line.appendChild(sourceLink(s.title, s.url));
+                    sec.appendChild(line);
+                });
+                body.appendChild(sec);
+            }
+            if (draft.entry_point_html) {
+                const wrap = h('div', 'rounded-xl overflow-hidden');
+                const fr = document.createElement('iframe');
+                // allow-scripts / allow-same-origin 을 주지 않는다: 스크립트 실행·부모 접근 불가, 링크는 새 창으로만 열림
+                fr.setAttribute('sandbox', 'allow-popups allow-popups-to-escape-sandbox');
+                fr.setAttribute('referrerpolicy', 'no-referrer');
+                fr.setAttribute('title', 'Google 검색 추천');
+                fr.style.width = '100%';
+                fr.style.height = '64px';
+                fr.style.border = '0';
+                fr.srcdoc = draft.entry_point_html;
+                wrap.appendChild(fr);
+                body.appendChild(wrap);
+            }
+        }
+
+        renderReviewFooter();
+        showDialog('draft-modal');
+        body.scrollTop = 0;
+    }
+
+    function selectedCount() { return review ? review.items.filter((x) => x.cb.checked).length : 0; }
+
+    function renderReviewFooter() {
+        const f = $('draft-footer');
+        clear(f);
+        if (!review) return;
+        const d = review.draft;
+        const structuring = !!(aiTask && aiTask.type === 'structure' && aiTask.draftId === d.id);
+        const err = h('p', 'hidden text-sm text-red-600 dark:text-red-400 break-words');
+        err.id = 'draft-error';
+        err.setAttribute('role', 'alert');
+        f.appendChild(err);
+        if (structuring) f.appendChild(progressBlock('조사 요약을 항목으로 정리하는 중… (검색은 다시 하지 않습니다)'));
+
+        const row = h('div', 'flex flex-wrap items-center gap-2');
+        if (d.state === 'raw') {
+            const redo = button('다시 정리하기', BTN_PRIMARY, runStructure, 'wand-sparkles');
+            redo.disabled = !!aiTask || !settings().ai_configured;
+            row.appendChild(redo);
+        } else {
+            const save = button('선택한 ' + selectedCount() + '건 저장', BTN_PRIMARY, confirmReview, 'check');
+            save.id = 'draft-save';
+            save.disabled = review.busy || selectedCount() === 0;
+            row.appendChild(save);
+        }
+        const discard = button(review.discardArmed ? '정말 버리기' : (d.state === 'raw' ? '버리기' : '모두 버리기'),
+            review.discardArmed ? BTN + 'bg-red-600 hover:bg-red-700 text-white' : BTN_DANGER_TEXT, armOrDiscard, 'trash-2');
+        discard.disabled = review.busy || !!aiTask;
+        row.appendChild(discard);
+        f.appendChild(row);
+        if (d.state !== 'raw') f.appendChild(h('p', 'text-[11px] text-gray-400', '선택하지 않은 항목은 저장 후 함께 버려집니다.'));
+        if (window.lucide) lucide.createIcons();
+    }
+    function updateReviewFooter() {
+        const save = $('draft-save');
+        if (save) {
+            save.disabled = !review || review.busy || selectedCount() === 0;
+            // 버튼 글자만 바꾼다(아이콘 유지)
+            const last = save.lastChild;
+            if (last && last.nodeType === 3) last.nodeValue = '선택한 ' + selectedCount() + '건 저장';
+        }
+    }
+    function setDraftError(msg) {
+        const e = $('draft-error');
+        if (!e) return;
+        e.textContent = msg || '';
+        show(e, !!msg);
+    }
+
+    let discardTimer = null;
+    async function armOrDiscard() {
+        if (!review) return;
+        if (!review.discardArmed) {
+            review.discardArmed = true;
+            renderReviewFooter();
+            clearTimeout(discardTimer);
+            discardTimer = setTimeout(() => { if (review) { review.discardArmed = false; renderReviewFooter(); } }, 4000);
+            return;
+        }
+        clearTimeout(discardTimer);
+        const id = review.draft.id;
+        review.busy = true;
+        renderReviewFooter();
+        const r = await api('DELETE', DRAFT_API + '/' + encodeURIComponent(id));
+        if (!r.ok && !(r.body && r.body.reason === 'not_found')) {
+            if (review) { review.busy = false; review.discardArmed = false; renderReviewFooter(); setDraftError(reasonText(r)); }
+            return;
+        }
+        closeReview();
+        await reload();
+        toast('초안을 버렸습니다.');
+    }
+
+    async function runStructure() {
+        if (!review || aiTask) return;
+        const d = review.draft;
+        const cardId = review.cardId;
+        aiTask = { type: 'structure', draftId: d.id, cardId: cardId, startedAt: Date.now() };
+        renderReviewFooter();
+        const r = await api('POST', DRAFT_API + '/' + encodeURIComponent(d.id) + '/structure', {});
+        aiTask = null;
+        if (r.ok) {
+            await reload();
+            showReview(r.body.draft, cardId);
+            toast('항목으로 정리했습니다. 확인하고 저장하세요.');
+            return;
+        }
+        renderReviewFooter();
+        setDraftError(reasonText(r));
+        if (r.body && ['draft_state', 'not_found'].indexOf(r.body.reason) >= 0) { closeReview(); await reload(); }
+    }
+
+    async function confirmReview() {
+        if (!review || review.busy) return;
+        setDraftError('');
+        review.items.forEach((x) => x.setError(''));
+        const chosen = review.items.filter((x) => x.cb.checked);
+        if (!chosen.length) { setDraftError('저장할 항목을 하나 이상 선택하세요.'); return; }
+        for (let i = 0; i < chosen.length; i++) {
+            const msg = chosen[i].validate();
+            if (msg) { chosen[i].setError(msg); chosen[i].el.scrollIntoView({ block: 'center' }); return; }
+        }
+        const items = chosen.map((x) => x.collect());
+        const kind = findSensitive(items);
+        if (kind) { setDraftError(kind === 'card_number_like' ? MSG_CARD_NUMBER : MSG_SECRET); return; }
+
+        const d = review.draft;
+        const discardedBefore = review.items.length - chosen.length;
+        review.busy = true;
+        renderReviewFooter();
+        const r = await api('POST', DRAFT_API + '/' + encodeURIComponent(d.id) + '/confirm', { items: items });
+        if (!review) return;
+        review.busy = false;
+        if (!r.ok) {
+            renderReviewFooter();
+            const b = r.body || {};
+            const m = /^items\[(\d+)\]/.exec(b.field || '');
+            if (b.reason === 'invalid_field' && m && chosen[Number(m[1])]) {
+                const comp = chosen[Number(m[1])];
+                comp.setError('[' + fieldLabel(b.field) + '] ' + detailText(b));
+                comp.el.scrollIntoView({ block: 'center' });
+            } else {
+                setDraftError(reasonText(r));
+            }
+            if (b.reason === 'not_found' || b.reason === 'card_deleted') { closeReview(); await reload(); }
+            return;
+        }
+        const saved = (r.body.benefits || []).length;
+        const discarded = isNum(r.body.discarded) ? r.body.discarded : discardedBefore;
+        closeReview();
+        await reload();
+        toast(saved + '건 저장했습니다.' + (discarded > 0 ? ' (선택하지 않은 ' + discarded + '건은 버려졌습니다)' : ''));
+    }
+
+    // ============================================================
+    // 13. 카드 삭제 모달 (재인증: 403 틀림 / 429 시도 제한 / 401 세션 만료)
+    // ============================================================
+    let delCard = null;
+    let delBusy = false;
+    let lockedUntil = 0;
+    let lockTimer = null;
+
+    function delSubmitState() {
+        const hasPw = $('delcard-password').value.length > 0;
+        $('delcard-submit').disabled = !hasPw || delBusy || Date.now() < lockedUntil;
+    }
+    function stopLockTimer() {
+        clearInterval(lockTimer);
+        lockTimer = null;
+        lockedUntil = 0;
+    }
+    function openDeleteCard(card) {
+        delCard = card;
+        delBusy = false;
+        stopLockTimer();
+        const trashDays = settings().trash_days || 30;
+        $('delcard-message').textContent = '「' + card.issuer + ' ' + card.name + '」과 혜택 ' + (card.benefits || []).length + '건, 문서 ' + (card.documents || []).length
+            + '개를 휴지통으로 옮깁니다. ' + trashDays + '일 안에는 복원할 수 있고, 그 뒤에는 영구 삭제됩니다. 계속하려면 비밀번호를 입력하세요.';
+        $('delcard-password').value = '';
+        setErr('delcard-error', '');
+        show($('delcard-error'), false);
+        delSubmitState();
+        showDialog('delcard-modal', 'delcard-password');
+    }
+    function startLock(seconds) {
+        const secs = seconds > 0 ? seconds : 60;
+        lockedUntil = Date.now() + secs * 1000;
+        const tick = () => {
+            const remain = Math.ceil((lockedUntil - Date.now()) / 1000);
+            if (remain <= 0) {
+                stopLockTimer();
+                show($('delcard-error'), false);
+                $('delcard-error').textContent = '';
+                delSubmitState();
+                return;
+            }
+            setErr('delcard-error', '시도가 너무 많습니다. ' + remain + '초 후 다시 시도하세요. (로그인 시도 제한과 같이 적용됩니다)');
+            delSubmitState();
+        };
+        clearInterval(lockTimer);
+        tick();
+        lockTimer = setInterval(tick, 1000);
+    }
+    $('delcard-password').addEventListener('input', delSubmitState);
+
+    $('delcard-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (delBusy || !delCard || Date.now() < lockedUntil) return;
+        const input = $('delcard-password');
+        if (!input.value) return;
+        const card = delCard;
+        delBusy = true;
+        const password = input.value;
+        input.value = ''; // 요청과 동시에 입력칸을 비운다(값은 이 지역 변수에만 잠깐 있음)
+        show($('delcard-error'), false);
+        delSubmitState();
+
+        const r = await api('POST', API + '/' + encodeURIComponent(card.id) + '/delete', { password: password });
+        delBusy = false;
+        if (r.ok) {
+            hideDialog('delcard-modal');
+            delCard = null;
+            if (selectedCardId === card.id) { view = 'list'; selectedCardId = null; }
+            await reload();
+            toast('카드를 휴지통으로 옮겼습니다.', { undo: () => restoreCard(card.id) });
+            return;
+        }
+        // 401(세션 만료)은 butlerFetch 가 로그인 화면으로 이동시킨다. 여기서는 그 밖의 경우만 처리한다.
+        const reason = r.body && r.body.reason;
+        if (r.status === 429 || reason === 'too_many_attempts') {
+            let ra = parseInt(r.body && r.body.retry_after, 10);
+            if (!(ra > 0) && r.res) ra = parseInt(r.res.headers.get('Retry-After'), 10);
+            startLock(ra);
+        } else if (r.status === 403 || reason === 'invalid_password') {
+            setErr('delcard-error', '비밀번호가 틀렸습니다.');
+            delSubmitState();
+            input.focus();
+        } else if (reason === 'not_found' || reason === 'already_deleted') {
+            hideDialog('delcard-modal');
+            toast(reasonText(r), { error: true });
+            await reload();
+        } else {
+            setErr('delcard-error', reasonText(r));
+            delSubmitState();
+        }
+    });
+
+    async function restoreCard(id, btn) {
+        if (btn) btn.disabled = true;
+        const r = await api('POST', API + '/' + encodeURIComponent(id) + '/restore');
+        if (btn) btn.disabled = false;
+        if (!r.ok) {
+            toast(reasonText(r), { error: true });
+            if (r.body && ['not_deleted', 'not_found'].indexOf(r.body.reason) >= 0) await reload();
+            return;
+        }
+        await reload();
+        toast('카드를 복원했습니다.');
+    }
+
+    // ============================================================
+    // 14. 휴지통
+    // ============================================================
+    function renderTrash() {
+        const trash = data.trash || { cards: [], benefits: [], documents: [] };
+        const cards = trash.cards || [], bens = trash.benefits || [], docs = trash.documents || [];
+        const total = cards.length + bens.length + docs.length;
+        show($('trash-panel'), total > 0);
+        $('trash-title').textContent = '휴지통 (' + total + ')';
+        const body = $('trash-body');
+        clear(body);
+        if (total === 0) return;
+
+        const group = (title, items, build) => {
+            if (!items.length) return;
+            const sec = h('div', 'space-y-2');
+            sec.appendChild(h('h4', 'text-xs font-bold text-gray-400 uppercase tracking-widest', title));
+            items.forEach((it) => sec.appendChild(build(it)));
+            body.appendChild(sec);
+        };
+        const rowOf = (line1, line2, onRestore) => {
+            const row = h('div', 'flex items-center gap-3 p-3 rounded-xl bg-gray-50 dark:bg-dark-card/40');
+            const info = h('div', 'flex-1 min-w-0');
+            info.appendChild(h('p', 'font-medium text-sm break-words', line1));
+            info.appendChild(h('p', 'text-xs text-gray-500 dark:text-gray-400 break-words', line2));
+            row.appendChild(info);
+            const b = h('button', 'flex-shrink-0 px-4 min-h-[44px] text-sm font-bold bg-white dark:bg-dark-card border border-gray-200 dark:border-dark-border hover:bg-gray-100 dark:hover:bg-dark-border rounded-xl transition-colors', '복원');
+            b.type = 'button';
+            b.addEventListener('click', () => onRestore(b));
+            row.appendChild(b);
+            return row;
+        };
+
+        group('삭제한 카드', cards, (c) => rowOf(c.issuer + ' ' + c.name,
+            '혜택 ' + (c.benefit_count || 0) + '건 · 문서 ' + (c.document_count || 0) + '개 · ' + purgeText(c.purge_at), (b) => restoreCard(c.id, b)));
+        group('삭제한 혜택', bens, (b) => rowOf([b.card_name, catLabel(b.category), b.merchant, b.rate_text].filter(Boolean).join(' · '),
+            purgeText(b.purge_at), (btn) => restoreBenefit(b.id, btn)));
+        group('삭제한 문서', docs, (d) => rowOf(d.display_name + (d.card_name ? ' · ' + d.card_name : ''),
+            purgeText(d.purge_at), (btn) => restoreDoc(d.id, btn)));
+    }
+
+    // ============================================================
+    // 15. 버튼 연결 · 시작
+    // ============================================================
+    $('btn-add-card').addEventListener('click', () => openCardForm(null, false));
+    $('btn-empty-add-card').addEventListener('click', () => openCardForm(null, false));
+    $('btn-back').addEventListener('click', backToList);
+    document.querySelectorAll('#tabbar [data-tab]').forEach((b) => {
+        b.addEventListener('click', () => setTab(b.getAttribute('data-tab')));
+    });
+    $('card-retry-btn').addEventListener('click', () => {
+        $('card-loading').classList.remove('hidden');
+        load();
+    });
+
+    load();
+})();
+</script>
+{% endblock %}

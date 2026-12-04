@@ -37,6 +37,7 @@ pyasn1_modules
 pycparser
 pydantic
 pyparsing
+pypdf
 python-dotenv
 requests
 SRTrain

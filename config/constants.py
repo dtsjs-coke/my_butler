@@ -24,6 +24,12 @@ CLI_CHANNEL_ID = _env_int_safe("CLI_CHANNEL_ID", 1504087135827918898)
 DISCORD_ADMIN_USER_ID = _env_int_safe("DISCORD_ADMIN_USER_ID", 1451625941427159124)
 # 자동차 점검 알림 채널(디스코드 '자동차점검'). 0 이면 알림 끔. 채널 ID 는 비밀값이 아니라 기본값을 코드에 둔다.
 CAR_CHANNEL_ID = _env_int_safe("CAR_CHANNEL_ID", 1575546490452058163)
+# 카드 만료 알림 채널. 기본은 '자동차점검' 채널을 공유(사용자 결정). 0 이면 알림 끔. 따로 쓰려면 .env 에 CARD_CHANNEL_ID.
+CARD_CHANNEL_ID = _env_int_safe("CARD_CHANNEL_ID", CAR_CHANNEL_ID)
+# 카드 혜택 찾기 1단계(Google 검색 그라운딩) 전용 모델 (ADR-0015 보충, 2026-12-03). 무료 등급에서는 Gemini 3 계열의 그라운딩이
+# 막혀 있어(2.5 flash-lite 는 하루 500회 무료로 보고됨, 미검증) 검색만 별도 모델을 쓴다. 2단계 구조화·문서 추출·질문은
+# 기존대로 !모델 설정 모델(load_model_name). card_ai 는 호출할 때마다 환경변수를 다시 읽는다.
+CARD_SEARCH_MODEL = os.getenv("CARD_SEARCH_MODEL", "gemini-2.5-flash-lite")
 NOTI_CHANNEL_ID = CHAT_CHANNEL_ID
 
 AVAILABLE_MODELS = [

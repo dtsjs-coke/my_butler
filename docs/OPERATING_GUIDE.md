@@ -89,6 +89,31 @@ source venv/bin/activate
 
 ---
 
+## 4-2. 카드 관리(`/card`) 운영 메모
+
+설계: `docs/card_manager_design.md`, 결정 기록: `docs/adr/0015-card-manager-grounded-search-text-rag.md`
+
+- **배포 순서**(처음 한 번): `python dev_pjt/sync_manager/sync_s9.py` → S9 에서 `cd ~/dev_pjt/my_butler && source venv/bin/activate && pip install -r requirements.txt`(PDF 추출용 `pypdf==7.2.0` 설치. 확인: `python -c "import pypdf; print(pypdf.__version__)"`) → `pm2 restart butler`.
+- **환경변수**
+  - `GEMINI_API_KEY`(필수, 기존 AI 채팅과 같은 키). 없으면 혜택 찾기·문서 추출·질문이 `503 ai_not_configured` 로 막히고 나머지(카드·혜택 직접 입력, 만료 알림)는 정상입니다.
+  - `CARD_SEARCH_MODEL`(선택, 기본 `gemini-2.5-flash-lite`): **혜택 찾기 1단계(Google 검색 그라운딩)만** 이 모델을 씁니다. 2단계 구조화·문서 추출·질문은 `!모델 설정` 으로 정한 기존 모델을 씁니다. **무료 등급에서는 Gemini 3 계열의 Google 검색 그라운딩을 쓸 수 없고**(Google 가격표 기준 'Not available'), 2.5 flash-lite 는 하루 500회까지 무료로 보고돼 있어 기본값으로 했습니다(미검증 — 실제 동작은 첫 호출에서 확인). 바꾼 뒤에는 `pm2 restart butler`.
+  - `CARD_CHANNEL_ID`(선택): 카드 만료 알림 채널. **없으면 '자동차점검' 채널(`CAR_CHANNEL_ID`)을 공유**하므로 `.env` 를 고치지 않아도 됩니다. `0` 이면 알림 끔. 단 `CAR_CHANNEL_ID=0` 이면 기본값도 0 이라 카드 알림도 같이 꺼집니다. 따로 쓰려면 `.env` 에 `CARD_CHANNEL_ID=<채널 ID>` 한 줄 후 `pm2 restart butler`.
+- **무료 등급이면 입력 내용이 Google 제품 개선에 쓰일 수 있습니다.** 그래서 **이용내역서·명세서 대신 카드 상품설명서(공개 자료)를 업로드**하는 것을 권장합니다. 카드번호로 보이는 숫자는 저장 전에 가리지만(`[카드번호 가림-끝4자리]`) 이름·주소 같은 다른 개인정보는 가려지지 않습니다. Gemini 로 나가는 것은 카드사·카드명, 확정 혜택, 문서 조각, 질문뿐이고 끝 4자리·만료월·결제일·메모는 보내지 않습니다.
+- **웹 검색을 쓸 수 없을 때**(화면 문구 "웹 검색을 지금 쓸 수 없습니다(무료 등급 제한일 수 있음)…", API `502 search_unavailable`, 응답에 사용한 검색 모델명): 검색 모델이 그라운딩을 지원하지 않거나 무료 일일 할당량이 소진된 경우입니다. 카드 상품설명서 PDF 를 올려 [이 문서로 혜택 추출] 을 쓰면 됩니다. 분당 제한 같은 일시적인 429 는 `ai_rate_limited`(잠시 후 재시도)로 따로 나옵니다.
+- **데이터 파일**(모두 `data/`, 없으면 자동 생성, git·sync 에서 제외됨 — 백업은 `cards.bak.json` 직전 1세대뿐):
+  - `cards.json` — 카드(카드사·카드명·끝 4자리·만료월·결제일·메모)·확정 혜택·AI 초안(14일)·문서 메타·휴지통(30일). 전체 카드번호·CVC·비밀번호는 어떤 경로로도 저장하지 않습니다(입력 거부·문서 마스킹).
+  - `cards.bak.json` — 직전 저장 1세대 백업.
+  - `card_alert_state.json` — 만료 알림 중복 방지 상태. 지워도 카드마다 현재 단계 1번씩 다시 알림이 갈 뿐입니다.
+  - `card_docs/<문서id>.json` — 업로드 문서에서 뽑은 텍스트 조각(카드번호 마스킹 후). **원본 PDF·txt 는 보관하지 않습니다**(추출 직후 삭제, `card_docs/.upload/` 는 임시). 파일이 없으면 그 문서는 질문 검색에서 빠지고 화면에 '텍스트 없음'으로 표시됩니다 — 다시 업로드하세요.
+- **실제 카드 정보는 S9 에서 입력**합니다. 위 파일들이 `sync_s9.py` 제외 목록에 있어 PC 테스트 데이터는 S9 에 전달되지도, S9 파일을 덮어쓰지도 않습니다.
+- **AI 호출 하루 상한**(프로세스 메모리 카운터, KST 자정마다·재시작 시 초기화): 혜택 검색 20회, 문서 추출·재정리 20회, 질문 100회. 동시 1건, 직전 호출 후 5초 간격. 과금 폭주 방지용이며 값은 `core/card_ai.py` 상단 상수(`DAILY_LIMIT_*`, `AI_MIN_INTERVAL_SEC`)입니다. 남은 횟수는 `GET /api/cards` 의 `settings.ai_remaining_today`. Gemini 3 계열의 그라운딩은 실행한 검색 쿼리 수만큼 과금되므로(유료 등급) 처음 몇 번은 실제 과금을 확인하세요.
+- **PDF 추출**: 별도 프로세스에서 60초·메모리 768MB 제한으로 돌아 문제 PDF 가 봇을 멈추지 못합니다. 10MB·200페이지·30만 자까지, 암호 PDF·스캔(글자 없는) PDF 는 거절합니다(OCR 없음 — 필요한 부분을 `.txt` 로 올리세요).
+- **`cards.json` 손상 시 복구**: 화면·API 가 `503 store_corrupt` 를 내고 PM2 로그에 `data/cards.json 손상 — cards.bak.json 확인` 이 남습니다. 코드는 손상된 파일을 **절대 덮어쓰지 않습니다.** 복구 절차는 내 차와 같습니다: `pm2 stop butler` → `cp data/cards.json data/cards.corrupt-$(date +%Y%m%d)` → `python -c "import json;json.load(open('data/cards.bak.json',encoding='utf-8'))"` 로 `.bak` 확인 → `cp data/cards.bak.json data/cards.json` → `pm2 start butler`.
+- **만료 알림**: 만료일은 표기된 달의 **말일**입니다. **만료 60일 전(D-60) → 30일 전 → 7일 전 → 만료됨** 순으로 레벨이 올라갈 때 1번씩 알리고, 만료 뒤에는 다시 알리지 않습니다(`EXPIRED_REMIND_DAYS` 로 켤 수 있음). 새 카드를 받아 만료월을 고치면 처음 단계부터 다시 시작합니다. 09~21시(KST) 정각 근처에 전송되며 메시지에는 카드사·카드명·만료월·남은 일수만 들어갑니다(끝 4자리·메모 없음). 안 오면 `pm2 logs butler --lines 100` 에서 `[Card]` 로 시작하는 줄을 보세요.
+- **삭제 비밀번호 잠김**: 카드 삭제 모달에서 5번 틀리면 로그인 화면도 같은 IP 에서 15분 잠깁니다(시도 제한 공유). 급하면 `pm2 restart butler`.
+
+---
+
 ## 5. 긴급 대응 명령어 요약
 
 | 상황 | 명령어 |
