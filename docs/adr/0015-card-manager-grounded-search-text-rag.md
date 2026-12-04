@@ -7,7 +7,7 @@
 - **상세 설계**: [card_manager_design.md](../card_manager_design.md)
 - **관련 ADR**: [ADR-0013](0013-car-manager-trash-reauth-alerts.md) (휴지통·재인증·알림 루프 — 그대로 재사용), [ADR-0014](0014-car-plans-separate-array.md) (구조적으로 분리된 배열 — 같은 논리), [ADR-0011](0011-butler-auth-boundary.md) (인증 경계, 시도 제한)
 - **번호 메모**: 0012 는 VWAP 4단계 ADR 용 예약 번호라 비워 둔다.
-- **관련 커밋**: (백엔드 구현 완료·**미커밋** — 커밋 뒤 해시를 여기에 기입. 커밋은 오케스트레이터/사용자 몫)
+- **관련 커밋**: `e5fdf86` (카드 관리 전체: 백엔드·화면·테스트·문서)
 
 ---
 
