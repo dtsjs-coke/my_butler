@@ -50,6 +50,9 @@ MAX_DRAFT_ITEMS = 40
 MAX_SOURCES = 8
 MAX_SOURCE_PAGES = 10
 MAX_MIN_PREV_SPEND = 100_000_000
+ANNUAL_FEE_STATUSES = ("unknown", "none", "yes")
+MAX_ANNUAL_FEE = 1_000_000
+MAX_ANNUAL_FEE_NOTE = 100
 EXPIRY_LEVELS_DAYS = (60, 30, 7)
 TS_FORMAT = "%Y-%m-%d %H:%M:%S"
 
@@ -100,6 +103,10 @@ _CARD_SEP = r"[\s.\-/\\|_·•* ‐-―−－]{1,3}"
 _DIGIT_RUN_RE = re.compile(r"\d+(?:" + _CARD_SEP + r"\d+)+")
 _DIGIT_GROUP_RE = re.compile(r"\d+")
 _CARD_MIN_DIGITS = 13
+# 쉼표는 위 구분 문자에서 빼되, 금액 표기(천 단위 3자리)에 나올 수 없는 "정확히 4자리 × 4묶음" 만 따로 잡는다.
+_COMMA_CARD_RE = re.compile(r"(?<!\d)(?<!\d,)\d{4}(?:, ?\d{4}){3}(?!,?\d)")
+# 눈에 안 보이는 제로폭 문자(U+200B~U+200D, U+2060, U+FEFF) — 숫자·키워드 사이에 끼운 우회를 막으려고 지우고 검사한다.
+_ZERO_WIDTH_RE = re.compile("[​-‍⁠﻿]")
 
 
 def loose_card_spans(text):
@@ -359,17 +366,29 @@ def check_sensitive(text, field="text"):
     '의심되면 거부'(고쳐 쓰면 그만이지만 통과된 번호는 백업 없는 파일에 남는다)."""
     if has_card_number(text):
         _bad(field, "card_number_like")
-    if SECRET_RE.search(text):
+    if has_secret(text):
         _bad(field, "secret_like")
 
 
+def _scan_variants(text):
+    """검사 대상: 원문 + (제로폭 문자가 있으면) 그것을 지운 사본. 저장하는 값은 바꾸지 않는다."""
+    stripped = _ZERO_WIDTH_RE.sub("", text)
+    return (text,) if stripped == text else (text, stripped)
+
+
 def has_card_number(text):
-    """기존 정규식(CARD_NUMBER_RE) 또는 같은 구분 문자(최대 3자)로 이어진 13자리 이상 숫자(loose_card_spans)."""
-    return bool(CARD_NUMBER_RE.search(text) or loose_card_spans(text))
+    """기존 정규식(CARD_NUMBER_RE), 같은 구분 문자(최대 3자)로 이어진 13자리 이상 숫자(loose_card_spans),
+    또는 쉼표로 이어진 4자리×4묶음. 제로폭 문자를 끼운 우회도 본다."""
+    return any(CARD_NUMBER_RE.search(v) or loose_card_spans(v) or _COMMA_CARD_RE.search(v)
+               for v in _scan_variants(text))
+
+
+def has_secret(text):
+    return any(SECRET_RE.search(v) for v in _scan_variants(text))
 
 
 def is_sensitive(text):
-    return bool(has_card_number(text) or SECRET_RE.search(text))
+    return has_card_number(text) or has_secret(text)
 
 
 def reject_forbidden_keys(obj, allow=()):
@@ -518,6 +537,15 @@ def _expiry_ym_value(v, now):
     return v
 
 
+def _fee_status_field(payload):
+    v = payload["annual_fee_status"]
+    if not isinstance(v, str):
+        _bad("annual_fee_status", "type")
+    if v not in ANNUAL_FEE_STATUSES:
+        _bad("annual_fee_status", "unknown_status")
+    return v
+
+
 def validate_card(payload, now, partial):
     """카드 입력 검증. partial=False(추가)면 모든 필드를 채운 dict, True(수정)면 보낸 키만."""
     now = _now(now)
@@ -551,7 +579,29 @@ def validate_card(payload, now, partial):
         out["memo"] = _str_field(payload, "memo", 300, multiline=True)
     elif not partial:
         out["memo"] = ""
+    if "annual_fee_status" in payload:
+        out["annual_fee_status"] = _fee_status_field(payload)
+    elif not partial:
+        out["annual_fee_status"] = "unknown"
+    if "annual_fee_krw" in payload:
+        out["annual_fee_krw"] = _int_field(payload, "annual_fee_krw", 0, MAX_ANNUAL_FEE)
+    elif not partial:
+        out["annual_fee_krw"] = None
+    if "annual_fee_note" in payload:
+        out["annual_fee_note"] = _str_field(payload, "annual_fee_note", MAX_ANNUAL_FEE_NOTE)
+    elif not partial:
+        out["annual_fee_note"] = ""
+    if "min_prev_month_spend_krw" in payload:
+        out["min_prev_month_spend_krw"] = _int_field(payload, "min_prev_month_spend_krw", 0, MAX_MIN_PREV_SPEND)
+    elif not partial:
+        out["min_prev_month_spend_krw"] = None
     return out
+
+
+def _drop_fee_amount_unless_yes(card):
+    """연회비가 '있음'이 아니면 금액을 비운다. 부분 수정은 상태와 금액이 따로 올 수 있어 합친 결과에 적용한다."""
+    if card.get("annual_fee_status", "unknown") != "yes":
+        card["annual_fee_krw"] = None
 
 
 def validate_benefit(payload, now, partial, existing=None, lenient=False):
@@ -646,6 +696,10 @@ def _public_card(card, today):
         "expiry_status": status,
         "payment_day": card.get("payment_day"),
         "memo": card.get("memo", ""),
+        "annual_fee_status": card.get("annual_fee_status", "unknown"),
+        "annual_fee_krw": card.get("annual_fee_krw"),
+        "annual_fee_note": card.get("annual_fee_note", ""),
+        "min_prev_month_spend_krw": card.get("min_prev_month_spend_krw"),
         "created_at": card.get("created_at"),
         "updated_at": card.get("updated_at"),
     }
@@ -707,6 +761,7 @@ def _public_draft_summary(x):
         "dropped_items": x.get("dropped_items", 0),
         "created_at": x.get("created_at"),
         "expires_at": draft_expires_at(x),
+        "card_info": x.get("card_info"),
     }
 
 
@@ -857,6 +912,7 @@ def add_card(payload, now=None):
             raise CardError("too_many", 409)
         ts = now_str(now)
         card = {"id": new_id(), **cleaned, "created_at": ts, "updated_at": ts, "deleted_at": None}
+        _drop_fee_amount_unless_yes(card)
         data["cards"].append(card)
         return _public_card(card, now.date())
     return _mutate(now, op)
@@ -873,6 +929,7 @@ def update_card(card_id, payload, now=None):
             raise CardError("deleted", 409)
         if cleaned:
             card.update(cleaned)
+            _drop_fee_amount_unless_yes(card)
             card["updated_at"] = now_str(now)
         return _public_card(card, now.date())
     return _mutate(now, op)
@@ -1126,6 +1183,40 @@ def _draft_items_from_model(raw_items, valid_ns=None, page_count=None):
     return items, dropped
 
 
+def _card_info_from_model(raw, sources=None, page_count=None):
+    """모델의 card_info -> 초안에 저장할 연회비·기본 전월실적 제안(카드에는 쓰지 않는다 — 사용자가 확인 후 PUT).
+    카드 입력과 같은 규칙을 lenient 로 적용: 잘못된 값만 버리고 나머지는 살린다. 전부 비면 None.
+    출처는 sources(검색: source_refs 번호 -> {n,title,url}) 또는 page_count(문서: source_pages)로 해석한다."""
+    if not isinstance(raw, dict):
+        return None
+    status = raw.get("annual_fee_status")
+    if status not in ANNUAL_FEE_STATUSES:
+        status = "unknown"
+    fee = _int_field({"v": raw.get("annual_fee_krw")}, "v", 0, MAX_ANNUAL_FEE, lenient=True)
+    if status != "yes":
+        fee = None
+    try:
+        note = _str_field({"v": raw.get("annual_fee_note")}, "v", MAX_ANNUAL_FEE_NOTE, lenient=True)
+    except CardError:      # 문자열이 아니거나 카드번호·비밀값이 들어 있으면 메모만 버린다
+        note = ""
+    spend = _int_field({"v": raw.get("min_prev_month_spend_krw")}, "v", 0, MAX_MIN_PREV_SPEND, lenient=True)
+    if status == "unknown" and not note and spend is None:
+        return None
+    by_n = {s["n"]: s for s in (sources or [])}
+    refs = raw.get("source_refs") if isinstance(raw.get("source_refs"), list) else []
+    picked = []
+    for n in refs:
+        if type(n) is int and n in by_n and by_n[n] not in picked and len(picked) < MAX_SOURCES:
+            picked.append(by_n[n])
+    pages = []
+    if page_count is not None:
+        pages = _pages_field({"source_pages": raw.get("source_pages")}, lenient=True, max_page=page_count)
+    return {"annual_fee_status": status, "annual_fee_krw": fee, "annual_fee_note": note,
+            "min_prev_month_spend_krw": spend,
+            "sources": [{"n": s["n"], "title": s["title"], "url": s["url"]} for s in picked],
+            "source_pages": pages}
+
+
 def _push_draft(data, batch):
     """카드당 미확정 배치는 최대 3개. 넘으면 가장 오래된 배치를 지운다."""
     data["drafts"].append(batch)
@@ -1154,7 +1245,9 @@ def get_draft(draft_id, now=None):
     now = _now(now)
     with _LOCK:
         data = _load()
-        return _copy(_active_draft_or_404(data, draft_id, now))
+        draft = _copy(_active_draft_or_404(data, draft_id, now))
+    draft.setdefault("card_info", None)      # 이 필드가 생기기 전에 저장된 초안
+    return draft
 
 
 def search_benefits(card_id, now=None):
@@ -1168,6 +1261,7 @@ def search_benefits(card_id, now=None):
     now = _now(now0)
     valid_ns = {s["n"] for s in result["sources"]}
     items, dropped = _draft_items_from_model(result["items"], valid_ns) if result["structured"] else ([], 0)
+    card_info = _card_info_from_model(result.get("card_info"), result["sources"]) if result["structured"] else None
 
     def op(data):                                 # 3) 카드가 그새 지워졌는지 확인 후 저장
         _active_card_or_error(data, card_id)
@@ -1176,7 +1270,7 @@ def search_benefits(card_id, now=None):
             "state": "structured" if result["structured"] else "raw",
             "raw_text": result["raw_text"], "sources": result["sources"],
             "search_queries": result["search_queries"], "entry_point_html": result["entry_point_html"],
-            "items": items, "dropped_items": dropped, "partial": bool(result["partial"]),
+            "items": items, "card_info": card_info, "dropped_items": dropped, "partial": bool(result["partial"]),
             "model": result["model"], "search_model": result["search_model"], "created_at": now_str(now),
         }
         _push_draft(data, batch)
@@ -1197,12 +1291,13 @@ def structure_draft(draft_id, now=None):
     result = _ai(lambda ai: ai.structure_summary(raw_text, sources, _vocab()))
     now = _now(now0)
     items, dropped = _draft_items_from_model(result["items"], {s["n"] for s in sources})
+    card_info = _card_info_from_model(result.get("card_info"), sources)
 
     def op(data):
         y = _active_draft_or_404(data, draft_id, now)     # 그새 버려졌거나 카드가 휴지통에 갔으면 404
         if y.get("state") != "raw":
             raise CardError("draft_state", 409)
-        y.update({"state": "structured", "items": items, "dropped_items": dropped,
+        y.update({"state": "structured", "items": items, "card_info": card_info, "dropped_items": dropped,
                   "partial": bool(result["partial"]), "model": result["model"]})
         return _copy(y)
     return {"structured": True, "draft": _mutate(now, op)}
@@ -1226,6 +1321,7 @@ def extract_benefits(card_id, doc_id, now=None):
     result = _ai(lambda ai: ai.extract_from_document(text, _vocab()))
     now = _now(now0)
     items, dropped = _draft_items_from_model(result["items"], None, page_count)
+    card_info = _card_info_from_model(result.get("card_info"), page_count=page_count)
 
     def op(data):
         _active_card_or_error(data, card_id)
@@ -1234,7 +1330,7 @@ def extract_benefits(card_id, doc_id, now=None):
             raise CardError("not_found", 404)
         batch = {"id": new_id(), "card_id": card_id, "kind": "document", "doc_id": doc_id, "state": "structured",
                  "raw_text": "", "sources": [], "search_queries": [], "entry_point_html": "",
-                 "items": items, "dropped_items": dropped, "partial": bool(result["partial"]),
+                 "items": items, "card_info": card_info, "dropped_items": dropped, "partial": bool(result["partial"]),
                  "model": result["model"], "search_model": None, "created_at": now_str(now)}
         _push_draft(data, batch)
         return _copy(batch)
@@ -1328,6 +1424,31 @@ def _spend_text(n):
     return f"전월 {n // 10000}만원" if n % 10000 == 0 else f"전월 {n:,}원"
 
 
+def _card_info_line(card):
+    """질문 컨텍스트의 카드 요약 줄(연회비·기본 전월실적). 아는 값이 없으면 None.
+    annual_fee_note 는 연회비 설명이라 보낸다 — 카드 memo·끝 4자리·만료월·결제일은 보내지 않는다(설계 0-3)."""
+    status = card.get("annual_fee_status", "unknown")
+    fee = card.get("annual_fee_krw")
+    note = card.get("annual_fee_note") or ""
+    spend = card.get("min_prev_month_spend_krw")
+    parts = []
+    if status == "none":
+        fee_text = "연회비 없음"
+    elif status == "yes":
+        fee_text = f"연회비 {fee:,}원" if fee is not None else "연회비 있음(금액 모름)"
+    else:
+        fee_text = "연회비" if note else ""
+    if fee_text:
+        parts.append(f"{fee_text}({note})" if note else fee_text)
+    if spend == 0:
+        parts.append("기본 전월실적 없음")
+    elif spend is not None:
+        parts.append(f"기본 전월실적 {spend // 10000}만원" if spend % 10000 == 0 else f"기본 전월실적 {spend:,}원")
+    if not parts:
+        return None
+    return f"[C:{card['id']}] {card.get('issuer', '')} {card.get('name', '')} · " + " / ".join(parts)
+
+
 def _benefit_label(b):
     info = category_info(b.get("category"))
     parts = [info["label"] if info else (b.get("category") or ""), b.get("merchant") or "", b.get("rate_text") or ""]
@@ -1348,7 +1469,7 @@ def _benefit_line(b, card):
 
 def build_ask_context(card_id, question, now=None):
     """질문에 쓸 자료를 모은다. card_id 가 None 이면 모든 활성 카드, 아니면 그 카드(없으면 404, 휴지통이면 409 card_deleted).
-    반환: {"cards": {id: {issuer, name}}, "benefits": [{id, card_id, card_name, label, line}], "chunks": [...],
+    반환: {"cards": {id: {issuer, name}}, "card_lines", "card_line_ids"(카드정보 줄을 실제로 보내는 카드 id 목록),"benefits": [{id, card_id, card_name, label, line}], "chunks": [...],
           "doc_count": 활성 문서 수}. 확정 혜택(benefits)과 활성 문서만 읽는다 — 초안(drafts)은 읽지 않는다."""
     now = _now(now)
     with _LOCK:
@@ -1363,6 +1484,7 @@ def build_ask_context(card_id, question, now=None):
         entries = [{"id": b["id"], "card_id": b["card_id"], "card_name": cards[b["card_id"]].get("name", ""),
                     "label": _benefit_label(b), "line": _benefit_line(b, cards[b["card_id"]])} for b in benefits]
         doc_meta = {d["id"]: {"name": d.get("display_name", ""), "card_id": d.get("card_id")} for d in docs}
+        info_lines = {cid: line for cid, line in ((cid, _card_info_line(c)) for cid, c in cards.items()) if line}
     docs_mod = _docs()
     if sum(len(e["line"]) + 1 for e in entries) > ASK_BENEFIT_CHARS:    # 질문 토큰과 겹치는 혜택을 우선해 자른다
         q = set(docs_mod.tokenize(question))
@@ -1382,7 +1504,7 @@ def build_ask_context(card_id, question, now=None):
     top_k = docs_mod.ASK_TOP_K if card_id is not None else docs_mod.ASK_TOP_K_ALL
     chunks = docs_mod.select_chunks(question, all_chunks, top_k, docs_mod.ASK_DOC_CHARS)
     return {"cards": {cid: {"issuer": c.get("issuer", ""), "name": c.get("name", "")} for cid, c in cards.items()},
-            "benefits": entries, "chunks": chunks, "doc_count": len(doc_meta)}
+            "card_lines": list(info_lines.values()), "card_line_ids": list(info_lines),"benefits": entries, "chunks": chunks, "doc_count": len(doc_meta)}
 
 
 def ask(payload, now=None):
@@ -1397,18 +1519,22 @@ def ask(payload, now=None):
     if card_id is not None and not (isinstance(card_id, str) and ID_RE.fullmatch(card_id)):
         raise CardError("not_found", 404)
     ctx = build_ask_context(card_id, question, now)
-    if not ctx["benefits"] and not ctx["chunks"]:
+    if not ctx["benefits"] and not ctx["chunks"] and not ctx["card_lines"]:
         msg = NO_MATERIAL_ANSWER if ctx["doc_count"] == 0 and not ctx["benefits"] else NO_RELEVANT_ANSWER
         return {"answer": msg, "insufficient": True, "citations": [], "recommended_cards": [],
                 "used": {"benefits": 0, "chunks": 0}}
     lines = [b["line"] for b in ctx["benefits"]]
     blocks = [f"[D:{c['doc_id']}#{c['i']} p.{c['page']}] {c['text']}" for c in ctx["chunks"]]
-    out = _ai(lambda ai: ai.ask(question, lines, blocks))
+    out = _ai(lambda ai: ai.ask(question, lines, blocks, ctx["card_lines"]))
     sent_b = {b["id"]: b for b in ctx["benefits"]}
     sent_c = {(c["doc_id"], c["i"]): c for c in ctx["chunks"]}
     cites, seen = [], set()
-    for c in out["citations"]:           # 이번에 실제로 보낸 혜택 id / (문서 id, 청크 번호) 만 남긴다
-        if c["kind"] == "benefit" and c["id"] in sent_b and ("b", c["id"]) not in seen:
+    for c in out["citations"]:           # 이번에 실제로 보낸 카드 id / 혜택 id / (문서 id, 청크 번호) 만 남긴다
+        if c["kind"] == "card" and c["id"] in ctx["card_line_ids"] and ("c", c["id"]) not in seen:
+            seen.add(("c", c["id"]))
+            owner = ctx["cards"][c["id"]]
+            cites.append({"kind": "card", "id": c["id"], "card_name": f"{owner['issuer']} {owner['name']}".strip()})
+        elif c["kind"] == "benefit" and c["id"] in sent_b and ("b", c["id"]) not in seen:
             seen.add(("b", c["id"]))
             b = sent_b[c["id"]]
             cites.append({"kind": "benefit", "id": b["id"], "card_name": b["card_name"], "label": b["label"]})

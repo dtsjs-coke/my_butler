@@ -1221,7 +1221,7 @@ def t_m7_drafts():
     check("T-M7 4번째 배치가 생기면 가장 오래된 것 삭제(최대 3개)", left == ids[1:], str(left))
     summ = cm.list_for_api(NOW + timedelta(minutes=5))["cards"][0]["drafts"]
     check("T-M7 목록의 drafts 는 요약만(항목 없음) + expires_at = +14일",
-          len(summ) == 3 and set(summ[0]) == {"id", "kind", "state", "item_count", "dropped_items", "created_at", "expires_at"}
+          len(summ) == 3 and set(summ[0]) == {"id", "kind", "state", "item_count", "dropped_items", "created_at", "expires_at", "card_info"}
           and summ[0]["expires_at"] == cm.now_str(NOW + timedelta(minutes=1) + timedelta(days=14)), str(summ[0]))
     # 14일 경과: GET 은 빼되 파일에 쓰지 않음
     after = NOW + timedelta(days=14, minutes=1, seconds=30)
@@ -1779,6 +1779,231 @@ def test_net_blocked_control():
         blocked_sock = True
     check("(대조) 루프백이 아닌 소켓 연결도 막히고 기록됨", blocked_sock and len(NET_CALLS) == n + 2)
     del NET_CALLS[n:]     # T-Z 가 '의도하지 않은' 호출 0건을 확인할 수 있게 대조용 기록은 지운다
+
+
+# ===========================================================================
+# 연회비·기본 전월실적 필드 + card_info 제안 (2026-12-07)
+# ===========================================================================
+
+FEE_KEYS = ("annual_fee_status", "annual_fee_krw", "annual_fee_note", "min_prev_month_spend_krw")
+CARD_INFO = {"annual_fee_status": "yes", "annual_fee_krw": 15000, "annual_fee_note": "해외겸용 18,000원",
+             "min_prev_month_spend_krw": 300000}
+
+
+def fees(card):
+    return tuple(card[k] for k in FEE_KEYS)
+
+
+def with_info(info, items=None):
+    return g_text_response(json.dumps({"items": GOOD_ITEMS[:1] if items is None else items, "card_info": info}, ensure_ascii=False))
+
+
+@t
+def t_fee_card_fields():
+    print("\n== 연회비·전월실적 필드 ==")
+    fresh()
+    c = mk_card()
+    check("FEE 기본값 unknown/null/''/null", fees(c) == ("unknown", None, "", None), str(fees(c)))
+    for v in (0, 1_000_000, None):
+        check(f"FEE 금액 {v!r} 허용(있음)", mk_card(annual_fee_status="yes", annual_fee_krw=v)["annual_fee_krw"] == v)
+    for bad, why in ((-1, "range"), (1_000_001, "range"), ("15000", "type"), (1.5, "type"), (True, "type")):
+        e = err_of(mk_card, annual_fee_status="yes", annual_fee_krw=bad)
+        check(f"FEE 금액 {bad!r} 거부", e is not None and e[2:] == ("annual_fee_krw", why), str(e))
+    for v in (0, cm.MAX_MIN_PREV_SPEND, None):
+        check(f"FEE 전월실적 {v!r} 허용", mk_card(min_prev_month_spend_krw=v)["min_prev_month_spend_krw"] == v)
+    for bad, why in ((-1, "range"), (cm.MAX_MIN_PREV_SPEND + 1, "range"), ("30", "type")):
+        e = err_of(mk_card, min_prev_month_spend_krw=bad)
+        check(f"FEE 전월실적 {bad!r} 거부", e is not None and e[2:] == ("min_prev_month_spend_krw", why), str(e))
+    check("FEE 상태 모르는 값 거부", err_of(mk_card, annual_fee_status="free")[2:] == ("annual_fee_status", "unknown_status"))
+    check("FEE 상태 null 거부", err_of(mk_card, annual_fee_status=None)[2:] == ("annual_fee_status", "type"))
+    check("FEE note 100자 허용 / 101자 거부", mk_card(annual_fee_note="가" * 100)["annual_fee_note"] == "가" * 100
+          and err_of(mk_card, annual_fee_note="가" * 101)[2:] == ("annual_fee_note", "too_long"))
+    check("FEE note 카드번호 차단", err_of(mk_card, annual_fee_note="1234 5678 9012 3456")[2:] == ("annual_fee_note", "card_number_like"))
+    check("FEE note CVC 차단", err_of(mk_card, annual_fee_note="cvc 123")[2:] == ("annual_fee_note", "secret_like"))
+    for status in ("none", "unknown"):
+        check(f"FEE 상태 {status} 면 추가 시 금액 null 강제", mk_card(annual_fee_status=status, annual_fee_krw=5000)["annual_fee_krw"] is None)
+    c = mk_card(annual_fee_status="yes", annual_fee_krw=15000, annual_fee_note="첫해 면제", min_prev_month_spend_krw=300000)
+    u = cm.update_card(c["id"], {"memo": "x"}, NOW)
+    check("FEE 부분 수정: 다른 키만 보내면 4개 유지", fees(u) == ("yes", 15000, "첫해 면제", 300000), str(fees(u)))
+    check("FEE 부분 수정: 금액만 변경", cm.update_card(c["id"], {"annual_fee_krw": 20000}, NOW)["annual_fee_krw"] == 20000)
+    u = cm.update_card(c["id"], {"annual_fee_status": "none"}, NOW)
+    check("FEE 부분 수정: 상태를 none 으로 바꾸면 저장된 금액도 null", fees(u)[:2] == ("none", None) and raw()["cards"][-1]["annual_fee_krw"] is None)
+    check("FEE 상태가 yes 아닐 때 금액만 보내면 null", cm.update_card(c["id"], {"annual_fee_krw": 9000}, NOW)["annual_fee_krw"] is None)
+    cm.delete_card(c["id"], NOW)
+    tr = cm.list_for_api(NOW)["trash"]["cards"][0]
+    check("FEE 휴지통·복원에도 필드 유지", fees(tr) == ("none", None, "첫해 면제", 300000) and fees(cm.restore_card(c["id"], NOW)) == fees(tr))
+    # 기존 카드(키 없음)
+    fresh()
+    with open(cm.CARDS_FILE, "w", encoding="utf-8") as f:
+        f.write('{"cards": [{"id": "aaaaaaaaaaaa", "issuer": "A", "name": "B", "created_at": "2026-12-01 00:00:00"}]}')
+    before = raw_bytes()
+    check("FEE 기존 카드는 읽을 때 unknown/null 기본값, 파일은 안 씀",
+          fees(cm.list_for_api(NOW)["cards"][0]) == ("unknown", None, "", None) and raw_bytes() == before)
+    check("FEE 기존 카드에 금액만 수정해도 null(상태 unknown)", cm.update_card("aaaaaaaaaaaa", {"annual_fee_krw": 100}, NOW)["annual_fee_krw"] is None)
+
+
+@t
+def t_fee_card_info_lenient():
+    print("\n== card_info 느슨한 검증·출처 해석 ==")
+    f = cm._card_info_from_model
+    sources = [{"n": 1, "title": "a", "url": "https://a.com/1"}, {"n": 3, "title": "c", "url": "https://c.com/3"}]
+    out = f(dict(CARD_INFO, source_refs=[3, 99, 3, "1", True, 1]), sources)
+    check("INFO 정상값 + 없는 번호·중복·타입 이상 출처 제거", fees(out) == ("yes", 15000, "해외겸용 18,000원", 300000)
+          and out["sources"] == [sources[1], sources[0]] and out["source_pages"] == [], str(out))
+    out = f(dict(CARD_INFO, source_pages=[2, 0, 9, 2, "1"]), page_count=3)
+    check("INFO 문서: 쪽수 범위 밖 제거", out["source_pages"] == [2] and out["sources"] == [], str(out))
+    out = f({"annual_fee_status": "??", "annual_fee_krw": 100, "annual_fee_note": 5, "min_prev_month_spend_krw": 0})
+    check("INFO 잘못된 값만 버리고 나머지 유지(0 = 실적 없음)", out is not None and fees(out) == ("unknown", None, "", 0), str(out))
+    out = f(dict(CARD_INFO, annual_fee_krw=9_999_999, min_prev_month_spend_krw="30만"))
+    check("INFO 범위 밖 금액·문자열 실적 -> null", fees(out) == ("yes", None, "해외겸용 18,000원", None), str(out))
+    out = f(dict(CARD_INFO, annual_fee_note="1234 5678 9012 3456"))
+    check("INFO note 에 카드번호 -> note 만 버림", fees(out) == ("yes", 15000, "", 300000), str(out))
+    check("INFO note 100자에서 자름", len(f(dict(CARD_INFO, annual_fee_note="가" * 150))["annual_fee_note"]) == 100)
+    check("INFO status none 은 금액 null 이고 제안 유지", fees(f({"annual_fee_status": "none", "annual_fee_krw": 100})) == ("none", None, "", None))
+    for label, bad in (("None", None), ("문자열", "x"), ("리스트", [1]), ("빈 객체", {}),
+                       ("전부 unknown/null/''", {"annual_fee_status": "unknown", "annual_fee_krw": None, "annual_fee_note": " ",
+                                                "min_prev_month_spend_krw": None, "source_refs": [1]})):
+        check(f"INFO {label} -> None", f(bad, sources) is None)
+
+
+@t
+def t_fee_card_info_flow():
+    print("\n== card_info: 검색·문서 추출·재정리·확정 ==")
+    from core import card_ai
+    from core import card_docs as cd
+    fresh()
+    c = mk_card()
+    fake, stop = ai_env([stage1_ok(), with_info(dict(CARD_INFO, source_refs=[1, 99]))])
+    try:
+        d = cm.search_benefits(c["id"], NOW)["draft"]
+    finally:
+        stop()
+    info = d["card_info"]
+    check("INFO 검색 초안에 저장 + 출처 해석", info is not None and fees(info) == ("yes", 15000, "해외겸용 18,000원", 300000)
+          and [s["n"] for s in info["sources"]] == [1], str(info))
+    check("INFO get_draft·목록 요약에 포함", cm.get_draft(d["id"], NOW)["card_info"] == info
+          and cm.list_for_api(NOW)["cards"][0]["drafts"][0]["card_info"] == info)
+    check("INFO 초안이 생겨도 카드 필드는 그대로", fees(cm.list_for_api(NOW)["cards"][0]) == ("unknown", None, "", None))
+    s2 = fake.calls[1]["payload"]
+    schema = s2["generationConfig"]["responseSchema"]
+    check("INFO 1단계 프롬프트에 연회비·기본 전월실적 지시", "연회비" in fake.calls[0]["payload"]["systemInstruction"]["parts"][0]["text"]
+          and "기본 전월실적" in fake.calls[0]["payload"]["systemInstruction"]["parts"][0]["text"])
+    check("INFO 2단계 스키마: card_info 는 선택, source_refs", "source_refs" in schema["properties"]["card_info"]["properties"]
+          and schema["required"] == ["items"] and "추측하지" in s2["systemInstruction"]["parts"][0]["text"])
+    cm.confirm_draft(d["id"], {"items": [{"draft_item_id": "0"}]}, NOW)
+    check("INFO 확정해도 카드 필드 불변", fees(cm.list_for_api(NOW)["cards"][0]) == ("unknown", None, "", None))
+    for label, resp in (("누락", stage2_ok(GOOD_ITEMS[:1])), ("문자열", with_info("깨짐")), ("리스트", with_info([1]))):
+        fake, stop = ai_env([stage1_ok(), resp])
+        try:
+            d = cm.search_benefits(c["id"], NOW)["draft"]
+        finally:
+            stop()
+        check(f"INFO card_info {label} -> None, 혜택 항목은 정상", d["card_info"] is None and len(d["items"]) == 1 and d["state"] == "structured")
+    fake, stop = ai_env([stage1_ok(), card_ai.CardAIError("ai_timeout", 504)])
+    try:
+        d = cm.search_benefits(c["id"], NOW)["draft"]
+    finally:
+        stop()
+    check("INFO raw 초안은 card_info None", d["state"] == "raw" and d["card_info"] is None)
+    fake, stop = ai_env([with_info(dict(CARD_INFO, source_refs=[3]))])
+    try:
+        d = cm.structure_draft(d["id"], NOW)["draft"]
+    finally:
+        stop()
+    check("INFO structure 재정리에서 채워짐", d["card_info"]["annual_fee_krw"] == 15000 and [s["n"] for s in d["card_info"]["sources"]] == [3])
+    doc = cd.process_upload(c["id"], "d.txt", ("연회비 1만5천원 안내문입니다. " * 20).encode(), NOW)["document"]
+    fake, stop = ai_env([with_info(dict(CARD_INFO, source_pages=[1, 7]), [dict(GOOD_ITEMS[0], source_pages=[1])])])
+    try:
+        d = cm.extract_benefits(c["id"], doc["id"], NOW)["draft"]
+    finally:
+        stop()
+    schema = fake.calls[0]["payload"]["generationConfig"]["responseSchema"]
+    check("INFO 문서 추출: source_pages 해석 + 스키마", d["card_info"]["source_pages"] == [1] and d["card_info"]["sources"] == []
+          and "source_pages" in schema["properties"]["card_info"]["properties"]
+          and "card_info" in fake.calls[0]["payload"]["systemInstruction"]["parts"][0]["text"])
+    # 이 필드가 생기기 전에 저장된 초안
+    data = raw()
+    for x in data["drafts"]:
+        x.pop("card_info", None)
+    with open(cm.CARDS_FILE, "w", encoding="utf-8") as fp:
+        json.dump(data, fp, ensure_ascii=False)
+    check("INFO 옛 초안(키 없음) -> None", cm.get_draft(d["id"], NOW)["card_info"] is None
+          and all(x["card_info"] is None for x in cm.list_for_api(NOW)["cards"][0]["drafts"]))
+
+
+@t
+def t_fee_ask_context():
+    print("\n== 질문 컨텍스트의 연회비·전월실적 ==")
+    fresh()
+    a = mk_card(name="유료", annual_fee_status="yes", annual_fee_krw=15000, annual_fee_note="해외겸용 18,000원",
+                min_prev_month_spend_krw=300000)
+    b = mk_card(name="무료", annual_fee_status="none", min_prev_month_spend_krw=0)
+    mk_card(name="모름", memo="카드메모ZZ")
+    e = mk_card(name="금액모름", annual_fee_status="yes")
+    lines = cm.build_ask_context(None, "x", NOW)["card_lines"]
+    check("ASK 값이 있는 카드만 한 줄씩", len(lines) == 3 and not any("모름 ·" in x and "금액모름" not in x for x in lines), str(lines))
+    check("ASK 표기: 연회비 금액(메모) / 기본 전월실적",
+          f"[C:{a['id']}] 신한카드 유료 · 연회비 15,000원(해외겸용 18,000원) / 기본 전월실적 30만원" in lines, str(lines))
+    check("ASK 표기: 연회비 없음 / 실적 없음", f"[C:{b['id']}] 신한카드 무료 · 연회비 없음 / 기본 전월실적 없음" in lines, str(lines))
+    check("ASK 표기: 금액 모름", f"[C:{e['id']}] 신한카드 금액모름 · 연회비 있음(금액 모름)" in lines, str(lines))
+    fake, stop = ai_env([g_text_response(json.dumps({"answer": "무료 카드입니다", "insufficient": False,
+                                                    "recommended_card_ids": [b["id"]]}, ensure_ascii=False))])
+    try:
+        out = cm.ask({"question": "연회비 없는 카드 뭐야?"}, NOW)
+    finally:
+        stop()
+    check("ASK 혜택·문서가 없어도 카드 정보가 있으면 AI 에 전달", len(fake.calls) == 1 and "<카드정보>" in fake.payload_text
+          and "연회비 없음" in fake.payload_text and [r["id"] for r in out["recommended_cards"]] == [b["id"]])
+    check("ASK 카드 메모·끝4자리·만료월은 여전히 안 보냄", not any(s in fake.payload_text for s in ("카드메모ZZ", "1234", "2028-03", "생활비")))
+    check("ASK 카드 범위: 그 카드 줄만", len(cm.build_ask_context(a["id"], "x", NOW)["card_lines"]) == 1)
+
+
+@t
+def t_ask_card_citation():
+    print("\n== 질문 근거 kind=card ==")
+    fresh()
+    a = mk_card(name="유료", annual_fee_status="yes", annual_fee_krw=15000)
+    b = mk_card(name="모름")                                  # 카드정보 줄을 보내지 않는 카드
+    other = mk_card(name="다른", annual_fee_status="none")
+
+    def ask_with(cites, card_id=None):
+        fake, stop = ai_env([g_text_response(json.dumps({"answer": "답", "insufficient": False, "recommended_card_ids": [],
+                                                         "citations": cites}, ensure_ascii=False))])
+        try:
+            payload = {"question": "연회비 얼마야?"}
+            if card_id:
+                payload["card_id"] = card_id
+            return cm.ask(payload, NOW), fake
+        finally:
+            stop()
+
+    out, fake = ask_with([{"kind": "card", "id": a["id"]}, {"kind": "card", "id": a["id"]}, {"kind": "card", "id": b["id"]},
+                          {"kind": "card", "id": "ffffffffffff"}, {"kind": "benefit", "id": a["id"]}])
+    check("CARD근거 보낸 카드만 인정(중복·정보 없는 카드·없는 id·종류 틀림 제거)",
+          out["citations"] == [{"kind": "card", "id": a["id"], "card_name": "신한카드 유료"}], str(out["citations"]))
+    check("CARD근거만 있는 응답 형태", out["answer"] == "답" and out["insufficient"] is False and out["recommended_cards"] == []
+          and out["used"] == {"benefits": 0, "chunks": 0}, str(out))
+    check("CARD근거 프롬프트·스키마에 kind=card", "kind=card" in fake.payload_text and '"card"' in fake.payload_text)
+    out, _ = ask_with([{"kind": "card", "id": other["id"]}, {"kind": "card", "id": a["id"]}], card_id=a["id"])
+    check("CARD근거 카드 범위 질문: 안 보낸 다른 카드 id 제거", [c["id"] for c in out["citations"]] == [a["id"]], str(out["citations"]))
+
+
+@t
+def t_sensitive_zero_width_comma():
+    print("\n== 제로폭·쉼표 카드번호 ==")
+    fresh()
+    c = mk_card()
+    for zw in ("​", "‌", "‍", "⁠", "﻿"):
+        text = "메모 " + zw.join("1234567890123456") + " 끝"
+        check(f"ZW U+{ord(zw):04X} 카드번호 차단", detail_of(cm.update_card, c["id"], {"memo": text}, NOW) == "card_number_like")
+    check("ZW 비밀값 차단", detail_of(cm.update_card, c["id"], {"memo": "c​vc 1​23"}, NOW) == "secret_like")
+    check("ZW 보통 글은 통과(원문 그대로 저장)", cm.update_card(c["id"], {"memo": "가족‍카드"}, NOW) is not None
+          and raw()["cards"][0]["memo"] == "가족‍카드")
+    for text in ["1234,5678,9012,3456", "1234, 5678, 9012, 3456", "번호 1234,5678,9012,3456."]:
+        check(f"쉼표 4x4 차단 {text!r}", detail_of(cm.update_card, c["id"], {"memo": text}, NOW) == "card_number_like")
+    for text in ["1,000,000원", "15,000/18,000", "2,000,000,000", "연회비 15,000, 18,000", "2024,2025,2026",
+                 "1000,2000,3000", "1000,2000,3000,4000,5000", "1,2000,3000,4000,5000"]:
+        check(f"쉼표 통과 {text!r}", err_of(cm.update_card, c["id"], {"memo": text}, NOW) is None, text)
 
 
 # === APPEND-POINT === (다음 단계 테스트는 이 줄 위에 추가)

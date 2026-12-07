@@ -238,15 +238,15 @@ def is_429(r, retry=None):
 
 
 CARD_KEYS = {"id", "issuer", "name", "last4", "expiry_ym", "expires_on", "remaining_days", "expiry_status", "payment_day",
-             "memo", "created_at", "updated_at"}
+             "memo", "annual_fee_status", "annual_fee_krw", "annual_fee_note", "min_prev_month_spend_krw", "created_at", "updated_at"}
 BENEFIT_KEYS = {"id", "card_id", "category", "merchant", "benefit_type", "rate_text", "monthly_cap_text",
                 "min_prev_month_spend_krw", "conditions", "memo", "sources", "source_type", "source_doc_id", "source_pages",
                 "searched_at", "confirmed_at", "created_at", "updated_at", "stale"}
 DOC_KEYS = {"id", "card_id", "display_name", "file_type", "size_bytes", "sha256", "page_count", "char_count", "chunk_count",
             "masked_count", "created_at", "updated_at", "text_missing"}
-DRAFT_SUMMARY_KEYS = {"id", "kind", "state", "item_count", "dropped_items", "created_at", "expires_at"}
+DRAFT_SUMMARY_KEYS = {"id", "kind", "state", "item_count", "dropped_items", "created_at", "expires_at", "card_info"}
 DRAFT_KEYS = {"id", "card_id", "kind", "doc_id", "state", "raw_text", "sources", "search_queries", "entry_point_html", "items",
-              "dropped_items", "partial", "model", "search_model", "created_at"}
+              "dropped_items", "partial", "model", "search_model", "created_at", "card_info"}
 LIST_KEYS = {"status", "today", "categories", "benefit_types", "issuer_suggestions", "settings", "cards", "trash"}
 SETTINGS_KEYS = {"trash_days", "draft_ttl_days", "benefit_stale_days", "expiry_levels_days", "max_upload_bytes", "ai_configured",
                  "ai_remaining_today", "search_model"}
@@ -1054,6 +1054,45 @@ def test_a13_ask_api():
     b = jbody(r)
     check("자료 0개 → 200 안내 답변, AI 미호출, 상한 미소모", r.status_code == 200 and b["insufficient"] is True and "저장된 혜택이나 문서가 없습니다" in b["answer"]
           and b["citations"] == [] and b["recommended_cards"] == [] and fake.calls == [] and card_ai.remaining_today()["ask"] == 100)
+
+
+@t
+def test_a_fee_fields():
+    print("\n연회비·기본 전월실적 필드 + 초안 card_info")
+    reset_store()
+    c = admin()
+    keys = ("annual_fee_status", "annual_fee_krw", "annual_fee_note", "min_prev_month_spend_krw")
+    card = mk_card(c)
+    check("POST 생략 시 기본값", tuple(card[k] for k in keys) == ("unknown", None, "", None), card)
+    paid = mk_card(c, annual_fee_status="yes", annual_fee_krw=15000, annual_fee_note="첫해 면제", min_prev_month_spend_krw=300000)
+    check("POST 새 필드 저장·응답", tuple(paid[k] for k in keys) == ("yes", 15000, "첫해 면제", 300000), paid)
+    r = c.put(f"/api/cards/{card['id']}", json={"annual_fee_status": "yes", "annual_fee_krw": 12000, "min_prev_month_spend_krw": 0})
+    check("PUT 새 필드", r.status_code == 200 and tuple(jbody(r)["card"][k] for k in keys) == ("yes", 12000, "", 0), jbody(r))
+    r = c.put(f"/api/cards/{card['id']}", json={"annual_fee_status": "none"})
+    check("PUT status none → 금액 null", jbody(r)["card"]["annual_fee_krw"] is None)
+    got = {x["id"]: x for x in jbody(c.get("/api/cards"))["cards"]}[paid["id"]]
+    check("GET 목록에 4개 필드 노출", tuple(got[k] for k in keys) == ("yes", 15000, "첫해 면제", 300000))
+    for body, field, detail in (({"annual_fee_status": "free"}, "annual_fee_status", "unknown_status"),
+                                ({"annual_fee_status": 1}, "annual_fee_status", "type"),
+                                ({"annual_fee_krw": 1000001}, "annual_fee_krw", "range"),
+                                ({"annual_fee_krw": "1"}, "annual_fee_krw", "type"),
+                                ({"annual_fee_note": "가" * 101}, "annual_fee_note", "too_long"),
+                                ({"annual_fee_note": "1234 5678 9012 3456"}, "annual_fee_note", "card_number_like"),
+                                ({"min_prev_month_spend_krw": -1}, "min_prev_month_spend_krw", "range")):
+        want = {"status": "failed", "reason": "invalid_field", "field": field, "detail": detail}
+        r1 = c.put(f"/api/cards/{paid['id']}", json=body)
+        r2 = c.post("/api/cards", json=dict({"issuer": "A", "name": "B"}, **body))
+        check(f"POST·PUT 잘못된 값 → 400 {field}/{detail}", r1.status_code == 400 and r2.status_code == 400
+              and jbody(r1) == want and jbody(r2) == want, (jbody(r1), jbody(r2)))
+    info = {"annual_fee_status": "yes", "annual_fee_krw": 15000, "annual_fee_note": "", "min_prev_month_spend_krw": None, "source_refs": [1]}
+    resp = g_text_response(json.dumps({"items": GOOD_ITEMS[:1], "card_info": info}, ensure_ascii=False))
+    r, _fake = run_search(c, card["id"], [stage1_ok(), resp])
+    d = jbody(r)["draft"]
+    g = jbody(c.get(f"/api/card_drafts/{d['id']}"))["draft"]
+    summary = {x["id"]: x for x in jbody(c.get("/api/cards"))["cards"]}[card["id"]]["drafts"][0]
+    check("draft 조회·목록 요약에 card_info", g["card_info"] == d["card_info"] == summary["card_info"]
+          and set(g["card_info"]) == set(keys) | {"sources", "source_pages"} and g["card_info"]["sources"][0]["n"] == 1, g.get("card_info"))
+    check("AI 검색은 카드 필드를 바꾸지 않음", {x["id"]: x for x in jbody(c.get("/api/cards"))["cards"]}[card["id"]]["annual_fee_status"] == "none")
 
 
 @t

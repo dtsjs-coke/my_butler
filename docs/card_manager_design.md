@@ -2,7 +2,7 @@
 
 - **작성일**: 2026-12-03
 - **작성**: senior-dev (멀티에이전트 오케스트레이터)
-- **상태**: 백엔드 구현 완료(2026-12-03, junior-dev, 커밋 전) · 화면(ui-dev) 대기 — 구현 중 확정한 세부는 13장, 무료 등급 대응은 5-6
+- **상태**: 백엔드·화면 구현 완료(최초분 커밋 `e5fdf86`). 연회비·전월실적 추가와 그 QA 수정(2026-12-07)은 커밋 전 — 구현 중 확정한 세부는 13장, 무료 등급 대응은 5-6
 - **대상 프로젝트**: `C:\Users\user\butler_pjt\dev_pjt\my_butler`
 - **관련 ADR**: [ADR-0015](adr/0015-card-manager-grounded-search-text-rag.md) (그라운딩 검색 + 초안→확정 · 벡터DB 없는 텍스트 RAG · 카드정보 최소 저장), [ADR-0013](adr/0013-car-manager-trash-reauth-alerts.md) (휴지통·재인증·알림 방식 — 그대로 재사용), [ADR-0014](adr/0014-car-plans-separate-array.md) (구조적으로 분리된 배열 — 같은 논리 재사용), [ADR-0011](adr/0011-butler-auth-boundary.md) (인증 경계)
 - **범위 밖**: 결제일 알림, 사용 내역·실적 집계, OCR(스캔 PDF), 임베딩/벡터DB, 질문 기록 저장, 혜택 자동 재검색(정기 실행)
@@ -129,6 +129,10 @@ Gemini 호출은 수십 초 걸립니다. `_LOCK` 을 잡은 채 호출하면 �
       "expiry_ym": "2028-03",
       "payment_day": 14,
       "memo": "생활비 카드",
+      "annual_fee_status": "yes",
+      "annual_fee_krw": 15000,
+      "annual_fee_note": "해외겸용 18,000원, 첫해 면제",
+      "min_prev_month_spend_krw": 300000,
       "created_at": "2026-12-03 10:00:00",
       "updated_at": "2026-12-03 10:00:00",
       "deleted_at": null
@@ -178,6 +182,12 @@ Gemini 호출은 수십 초 걸립니다. `_LOCK` 을 잡은 채 호출하면 �
           "conditions": "건당 1만원 이상", "source_refs": [1], "source_pages": []
         }
       ],
+      "card_info": {
+        "annual_fee_status": "yes", "annual_fee_krw": 15000, "annual_fee_note": "해외겸용 18,000원",
+        "min_prev_month_spend_krw": 300000,
+        "sources": [{"n": 1, "title": "shinhancard.com", "url": "https://vertexaisearch.cloud.google.com/…"}],
+        "source_pages": []
+      },
       "dropped_items": 0,
       "model": "gemini-3-flash-preview",
       "created_at": "2026-12-03 10:05:12"
@@ -222,6 +232,10 @@ Gemini 호출은 수십 초 걸립니다. `_LOCK` 을 잡은 채 호출하면 �
 | `expiry_ym` | string \| null | X | `YYYY-MM`. 2000-01 ~ (올해+20)-12. 과거 허용(이미 만료된 카드 등록 가능 — 화면은 "만료됨" 표시) |
 | `payment_day` | int \| null | X | 결제일 1~31. 표시 전용(알림 없음) |
 | `memo` | string | X | 0~300자, 줄바꿈 허용 |
+| `annual_fee_status` | string | X | `unknown`(기본) \| `none` \| `yes`. 키가 없는 기존 카드는 읽을 때 `unknown` |
+| `annual_fee_krw` | int \| null | X | 0~1,000,000. `status != "yes"` 면 저장 시 `null` 강제. `yes` + `null` = 있지만 금액 모름 |
+| `annual_fee_note` | string | X | 0~100자 한 줄. 3-2 번호·비밀값 차단 적용 |
+| `min_prev_month_spend_krw` | int \| null | X | 카드 기본 전월실적. 0~100,000,000. `null` = 모름, `0` = 없음 |
 | `created_at` / `updated_at` / `deleted_at` | | 서버 | → 내 차 2-2 |
 
 - **파생값(저장하지 않음)**: `expires_on`(만료월 말일), `remaining_days`, `expiry_status`, `purge_at`. 응답 시점에 계산합니다(3-4).
@@ -267,6 +281,7 @@ AI 가 만든 결과 한 번 = 배치 1개. 사람이 확인하기 전까지만 
 | `search_queries` | string[] | 모델이 실행한 검색어(≤10개, 각 ≤200자). 표시용 |
 | `entry_point_html` | string | Google Search Suggestions HTML(≤32KB). 5-3-4 · 0-5 |
 | `items` | array | 초안 혜택 최대 40개. 각 항목은 2-3 의 사용자 입력 필드 + `draft_item_id`(배치 안 순번 문자열) + `source_refs`(int[], `sources[].n` 중 하나만) |
+| `card_info` | object \| null | 연회비·기본 전월실적 **제안**. 2-2 의 4개 필드 + `sources`(`[{n,title,url}]`, 검색) + `source_pages`(int[], 문서). 카드에는 자동 반영하지 않고 화면에서 확인 후 `PUT /api/cards/<id>`. raw 배치·정보 없음이면 `null` |
 | `dropped_items` | int | 검증에 실패해 버린 모델 출력 항목 수(화면에 "N건은 형식이 맞지 않아 제외" 표시) |
 | `model` | string | 사용한 모델명 |
 | `created_at` | string | 서버 |
@@ -786,7 +801,7 @@ def search_benefits(card_id, now):
       "payment_day": 14, "memo": "생활비 카드",
       "created_at": "…", "updated_at": "…",
       "benefits": [ { "...2-3 필드 전체...": "", "stale": false } ],
-      "drafts": [ { "id": "d02c…", "kind": "web", "state": "structured", "item_count": 12, "dropped_items": 0, "created_at": "…", "expires_at": "…" } ],
+      "drafts": [ { "id": "d02c…", "kind": "web", "state": "structured", "item_count": 12, "dropped_items": 0, "created_at": "…", "expires_at": "…", "card_info": null } ],
       "documents": [ { "...2-5 필드...": "", "text_missing": false } ]
     }
   ],
@@ -842,7 +857,7 @@ def search_benefits(card_id, now):
 
 ### 7-5. 카드·혜택·문서 CRUD
 
-- 카드: 내 차 4-3 과 같은 모양. `POST /api/cards` `{"issuer","name","last4","expiry_ym","payment_day","memo"}` → `{"card":{…}}`. `PUT` 은 보낸 키만 변경, `expiry_ym` 을 비우려면 `null`.
+- 카드: 내 차 4-3 과 같은 모양. `POST /api/cards` `{"issuer","name","last4","expiry_ym","payment_day","memo","annual_fee_status","annual_fee_krw","annual_fee_note","min_prev_month_spend_krw"}` → `{"card":{…}}`. 새 `detail`: `unknown_status`. `PUT` 은 보낸 키만 변경, `expiry_ym` 을 비우려면 `null`.
 - 혜택: `POST /api/cards/<card_id>/benefits` (2-3 사용자 입력 필드, `sources` 직접 입력 가능) → `{"benefit":{…}}`. `PUT /api/card_benefits/<id>` 부분 수정. `DELETE` / `restore` 는 내 차 4-4 기록과 같은 규칙.
 - 업로드: `POST /api/cards/<card_id>/documents` (multipart `file`) →
   ```json
@@ -1138,3 +1153,19 @@ senior-dev 리뷰용. 설계 본문을 고치지 않고 여기에만 적는다.
 - **txt 업로드**: 마스킹 전에 `MAX_DOC_CHARS + 1000` 자로 먼저 자른다(초과 시 `truncated: true`).
 - **화면 문구**: `invalid_last4`·`invalid_date`·`unknown_type` 추가, `range` 는 필드별(`expiry_ym`·`payment_day`·`min_prev_month_spend_krw`)로 구분(`detailText`).
 - 보고서 7번(업로드 문서의 CVC·비밀번호 문구 마스킹)은 설계 의도로 보고 하지 않았다.
+
+### 2026-12-07 연회비·전월실적 추가 (junior-dev)
+
+- **카드 필드 4개**(2-2): `annual_fee_status`·`annual_fee_krw`·`annual_fee_note`·`min_prev_month_spend_krw`. 마이그레이션 쓰기 없이 읽을 때 기본값. 부분 수정은 합친 결과에 "`yes` 가 아니면 금액 `null`" 을 적용한다.
+- **AI 제안**: 1단계 프롬프트에 연회비·기본 전월실적을 추가하고, 2단계·문서 추출 스키마 최상위에 선택 객체 `card_info` 를 추가했다. 서버는 느슨하게 검증해(잘못된 값만 버림) 초안에 저장한다. 카드에 쓰는 경로는 없고, 확정(7-4)도 카드를 바꾸지 않는다(ADR-0015 결정 4).
+- 확정하면 배치가 지워져 `card_info` 도 사라지므로, 화면은 적용(PUT)을 확정 전에 처리해야 한다. 혜택 0건 + `card_info` 만 있는 배치는 PUT 후 `DELETE` 로 버린다.
+- `MAX_TOKENS` 로 잘린 응답은 항목만 건지고 `card_info` 는 `null`.
+- **질문(6장)**: 값이 있는 카드는 `<카드정보>` 에 `[C:<id>] 카드사 카드명 · 연회비 … / 기본 전월실적 …` 한 줄을 보낸다. `annual_fee_note` 는 외부 API 로 나간다(0-3 의 "메모"는 카드 `memo` 를 말하며 그것은 계속 보내지 않음). 혜택·문서가 없어도 카드 정보가 있으면 AI 를 부른다. 근거 `kind` 는 `benefit|doc` 그대로라, 카드 정보만으로 한 답은 `citations: []` 일 수 있다. → 아래 QA 수정에서 `card` 를 추가했다.
+
+### 2026-12-07 연회비·전월실적 QA 수정 (junior-dev)
+
+- **제안 박스 기본 체크**: 카드의 현재 값이 비어 있고(`unknown`/`null`/`""`) 출처가 있는 제안만 체크한다. 연회비는 `yes` + 금액 `null` 에 금액을 채우는 제안도 "비어 있음" 으로 본다. 값이 있거나 같거나 출처가 없으면 해제하고 이유를 한 줄 보여 준다.
+- **미적용 판정**: `infoApplied` 표시를 없애고, 체크된 항목의 현재 입력값(`[카드에 적용]` 과 같은 `collect`)이 카드 값과 다른지로 판정한다. 적용 뒤 다시 고치면 경고가 돌아온다. 체크하지 않은 제안은 경고하지 않는다.
+- **카드번호 우회**: 제로폭 문자(U+200B~U+200D, U+2060, U+FEFF)를 지운 사본도 검사한다(저장값은 그대로). 쉼표는 **정확히 4자리 × 4묶음**(`, ` 한 칸 허용)만 카드번호로 본다. 금액의 천 단위 묶음은 3자리라 겹치지 않는다. 적용 범위는 입력 검사(`check_sensitive`·`is_sensitive`)이며 업로드 문서 마스킹(`card_docs.mask_text`)은 바꾸지 않았다.
+- **범위 오류 문구**: 화면의 사전 검사도 `RANGE_TEXT` 를 쓴다.
+- **질문 근거 `kind: "card"`**: `<카드정보>` 줄을 실제로 보낸 카드 id 만 인정한다. 응답 항목은 `{kind, id, card_name}`.
