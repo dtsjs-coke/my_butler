@@ -54,6 +54,8 @@ _UNTRUSTED_GAP_CODES = ("DATA_UNTRUSTED", "DATA_UNAVAILABLE", "LOOP_ERROR")
 UNTRUSTED_EPISODE_ALERT_MIN_SEC = 600
 # (ADR-0010 정정) 신뢰 불가가 계속되면 첫 CRITICAL 이후 이 간격(초)마다 CRITICAL 재알림
 UNTRUSTED_CRITICAL_REPEAT_SEC = 1800
+# (ADR-0017) 루프 스레드가 루프 밖 예외로 죽었을 때의 자동정지 사유 코드
+THREAD_CRASH_REASON = "THREAD_CRASH"
 
 
 def _monotonic() -> float:
@@ -191,6 +193,7 @@ class VWAPBot:
         self._error_last = {}          # ERROR 이벤트 키별 마지막 기록 시각 (반복 억제)
         self._notify_enabled = (self.mode == "REAL")  # 설정 real/virtual_discord_notify 로 매 주기 갱신
         self._stop_note = ""            # 정지 사유 (패닉 자동정지 등) — 정지 상태 reason_text 에 표시
+        self._crash_stop_text = ""      # (ADR-0017) 스레드 사망 자동정지 문구 — START API 의 늦은 저장이 기록을 덮어썼는지 확인용
 
         # 브로커 캐시
         self.real_broker = None
@@ -265,6 +268,7 @@ class VWAPBot:
             self._untrusted_streak = 0
             self._reset_untrusted_alert_state()
             self._stop_note = ""
+            self._crash_stop_text = ""
             # (관측성) 첫 주기 이벤트보다 먼저 남도록 스레드 시작 전에 기록 (예외는 _emit 내부에서 처리)
             self._refresh_notify_flag()
             self._emit("BOT_START", "info", "", f"{self.mode} 봇 가동 시작", {"generation": self._generation})
@@ -325,6 +329,55 @@ class VWAPBot:
         note = self.auto_stop_note(record)
         if note and not self.running:
             self._stop_note = note
+
+    # ------------------------------------------------------------------
+    # (ADR-0017) 루프 스레드가 예기치 않게 죽으면 = 자동정지 (화면에 RUNNING 으로 남는 '좀비' 방지)
+    # ------------------------------------------------------------------
+    def _mark_thread_dead_locked(self, detail: str) -> None:
+        """self._lock 을 잡은 상태에서만 호출합니다. 현재 세대의 루프 스레드가 죽은 것을 자동정지로 처리합니다.
+        ADR-0016 규칙대로 running=False 직전에 영속화합니다(재시작해도 다시 켜지지 않게).
+        락 순서: self._lock → (설정 파일) _config_write_lock. 설정 락을 잡고 봇 락을 기다리는 경로는 없습니다."""
+        text = f"루프 스레드 비정상 종료: {detail}"
+        self._persist_auto_stop(THREAD_CRASH_REASON, text)
+        self._crash_stop_text = text
+        self.running = False
+        self._stop_note = f"루프 스레드가 비정상 종료되어 자동 정지: {detail}"
+
+    def _restore_overwritten_crash_record_locked(self, config: dict, mode_prefix: str) -> None:
+        """self._lock 을 잡은 정지 상태에서만 호출합니다(get_status).
+        START API 는 start() 가 끝난 뒤 '가동 중 + 기록 없음'을 저장하므로, 스레드가 시작하자마자 죽으면 그 저장이
+        방금 남긴 자동정지 기록을 덮어쓸 수 있습니다. 그 흔적이 보이면 한 번만 다시 기록합니다(재시작 시 재개 방지)."""
+        if (self._crash_stop_text and config.get(f"{mode_prefix}_is_running")
+                and not config.get(f"{mode_prefix}_auto_stop")):
+            text, self._crash_stop_text = self._crash_stop_text, ""
+            self._persist_auto_stop(THREAD_CRASH_REASON, text)
+
+    def _emit_thread_dead(self, detail: str, data: dict) -> None:
+        """자동정지 이벤트(BOT_STOP, 사유 THREAD_CRASH). 락 밖에서 호출합니다. REAL 은 Discord 알림 대상."""
+        self.logger.error(f"🛑 [{self.mode} 봇] 루프 스레드가 비정상 종료되어 자동 정지했습니다: {detail}")
+        self._emit("BOT_STOP", "error", THREAD_CRASH_REASON,
+                   f"{self.mode} 봇 자동 정지 (루프 스레드 비정상 종료: {detail})", data)
+
+    def _on_thread_crash(self, gen, exc: BaseException) -> bool:
+        """루프 스레드가 루프 밖 예외로 끝날 때 그 스레드 안에서 호출됩니다.
+        이미 stop/start 로 세대가 바뀌었거나 사용자가 정지한 경우는 자동정지로 보지 않습니다(새 세대 상태를 덮어쓰지 않음).
+        반환: 자동정지 처리했으면 True. 어떤 경우에도 예외를 밖으로 내지 않습니다."""
+        try:
+            detail = f"{type(exc).__name__}: {str(exc)[:150]}"
+            with self._lock:
+                if not self._is_current_generation(gen):
+                    self.logger.warning(f"[{self.mode} 봇] 이전 세대({gen}) 루프 스레드가 예외로 끝났습니다 "
+                                        f"(이미 정지/재시작됨 → 자동정지 처리 안 함): {detail}")
+                    return False
+                self._mark_thread_dead_locked(detail)
+            self._emit_thread_dead(detail, {"by": "thread_crash", "exception": type(exc).__name__, "generation": gen})
+            return True
+        except BaseException as e:
+            try:
+                self.logger.critical(f"🚨 [{self.mode} 봇] 루프 스레드 종료 처리 중 예외: {e!r}")
+            except BaseException:
+                pass
+            return False
 
     # ------------------------------------------------------------------
     # 관측성: 이벤트 로그 / Discord 알림 / 판단 사유 (매매 동작에는 영향 없음, 모든 예외 내부 처리)
@@ -516,7 +569,17 @@ class VWAPBot:
 
     def get_status(self) -> dict:
         """현재 봇 상태 캐시를 반환합니다."""
+        zombie_detail = ""
         with self._lock:
+            # (ADR-0017 보조 안전장치) running 인데 이 세대 루프 스레드가 이미 죽어 있으면 RUNNING 으로 보이지 않게
+            # 자동정지로 처리합니다. 정상이라면 스레드가 죽기 직전에 _on_thread_crash 가 먼저 처리합니다.
+            # 여기서 잡는 것: 그 처리까지 실패한 경우, start() 안에서 스레드 생성 자체가 실패한 경우.
+            # (start() 는 같은 락 안에서 thread 를 만들고 시작하므로, 이 락 안의 self.thread 는 항상 현재 세대 스레드입니다.
+            #  thread 가 None 인 경우(섀도우·테스트의 직접 호출)는 대상이 아닙니다.)
+            t = self.thread
+            if self.running and t is not None and not t.is_alive():
+                zombie_detail = "상태 조회 시 루프 스레드가 이미 종료되어 있음(원인 미상)"
+                self._mark_thread_dead_locked(zombie_detail)
             self.status_cache["is_running"] = self.running
             if not self.running:
                 try:
@@ -525,6 +588,7 @@ class VWAPBot:
                     if mode == "VIRTUAL":
                         mode = "VIRTUAL_1"
                     mode_prefix = mode.lower()
+                    self._restore_overwritten_crash_record_locked(config, mode_prefix)
                     
                     ticker = config.get(f"{mode_prefix}_ticker", "AAPL")
                     market = config.get(f"{mode_prefix}_market", "US")
@@ -588,7 +652,10 @@ class VWAPBot:
                 self.status_cache["reason_code"] = "BOT_STOPPED"
                 self.status_cache["reason_text"] = self._stop_note or "봇이 정지 상태입니다."
                 self.status_cache["waiting_for_start"] = False
-            return self.status_cache
+            status = self.status_cache
+        if zombie_detail:
+            self._emit_thread_dead(zombie_detail, {"by": "status_check"})
+        return status
 
     # ------------------------------------------------------------------
     # 실거래(REAL) 주문 추적 / 체결 판정
@@ -1017,30 +1084,41 @@ class VWAPBot:
             gen = self._generation
         self.logger.info(f"[{self.mode} 봇] 루프 스레드가 기동되었습니다. (세대 {gen})")
 
-        if self.mode == "REAL":
-            with self._step_lock:
-                if self._is_current_generation(gen):
-                    self._load_tracked()
+        # (ADR-0017) 주기(_loop_step) 예외는 아래 안쪽 try 가 잡고 다음 주기에 재시도합니다(기존과 같음).
+        # 그 밖(REAL 추적 주문 복원, finally 의 경고 기록, 대기 루프 등)에서 예외가 나면 스레드가 끝나므로,
+        # 바깥 try 로 잡아 '자동정지'로 처리합니다 — 메모리 running=False + 설정 파일 영속화 + 정지 사유 표시.
+        try:
+            if self.mode == "REAL":
+                with self._step_lock:
+                    if self._is_current_generation(gen):
+                        self._load_tracked()
 
-        while self._is_current_generation(gen):
-            with self._step_lock:
-                # 락을 기다리는 동안 stop/start 가 있었을 수 있으므로 재확인
-                if not self._is_current_generation(gen):
-                    break
-                try:
-                    self._loop_step()
-                except Exception as e:
-                    self.logger.error(f"❌ [{self.mode} 봇] 루프 실행 중 에러 발생: {e}")
-                    self.logger.error(traceback.format_exc())
-                finally:
-                    # 가상 브로커 등에서 발생한 거래기록 파일 손상 알림도 봇 로그에 남김
-                    self._log_trade_file_warnings()
+            while self._is_current_generation(gen):
+                with self._step_lock:
+                    # 락을 기다리는 동안 stop/start 가 있었을 수 있으므로 재확인
+                    if not self._is_current_generation(gen):
+                        break
+                    try:
+                        self._loop_step()
+                    except Exception as e:
+                        self.logger.error(f"❌ [{self.mode} 봇] 루프 실행 중 에러 발생: {e}")
+                        self.logger.error(traceback.format_exc())
+                    finally:
+                        # 가상 브로커 등에서 발생한 거래기록 파일 손상 알림도 봇 로그에 남김
+                        self._log_trade_file_warnings()
 
-            # 1분 단위로 주기적 실행
-            for _ in range(60):
-                if not self._is_current_generation(gen):
-                    break
-                time.sleep(1)
+                # 1분 단위로 주기적 실행
+                for _ in range(60):
+                    if not self._is_current_generation(gen):
+                        break
+                    time.sleep(1)
+        except BaseException as e:
+            try:
+                self.logger.critical(f"🚨 [{self.mode} 봇] 루프 스레드가 예외로 종료됩니다 (세대 {gen}): {e!r}")
+                self.logger.critical(traceback.format_exc())
+            except BaseException:
+                pass
+            self._on_thread_crash(gen, e)
 
         self.logger.info(f"[{self.mode} 봇] 루프 스레드가 완전히 종료되었습니다. (세대 {gen})")
 
