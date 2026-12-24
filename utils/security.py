@@ -3,6 +3,16 @@ import re
 import subprocess
 from datetime import datetime
 
+# 자식 프로세스에 넘겨도 되는 환경변수 (실행에 필요한 것만)
+SUBPROCESS_ENV_KEYS = ("PATH", "HOME", "LANG", "TMPDIR", "PREFIX", "LD_LIBRARY_PATH", "PYTHONUTF8")
+
+
+def safe_subprocess_env():
+    """API 키 같은 비밀값이 자식 프로세스로 넘어가지 않게 필요한 환경변수만 담아 돌려줍니다."""
+    keys = SUBPROCESS_ENV_KEYS + (("SYSTEMROOT",) if os.name == "nt" else ())  # Windows 개발 PC 실행용
+    return {k: os.environ[k] for k in keys if k in os.environ}
+
+
 class SecurityChecker:
     """시스템 명령어 및 파일 경로 보안 검증 클래스"""
     
@@ -17,7 +27,9 @@ class SecurityChecker:
     # 민감한 환경 변수 패턴 (메시지 필터링용)
     SENSITIVE_PATTERNS = [
         r"DISCORD_TOKEN", r"GEMINI_API_KEY", r"NAVER_CLIENT_SECRET",
-        r"SRT_PW", r"SRT_ID", r"SMARTTHINGS_TOKEN"
+        r"SRT_PW", r"SRT_ID", r"SMARTTHINGS_TOKEN",
+        r"TOSS_[A-Z_]+", r"BUTLER_API_TOKEN", r"VWAP_ADMIN_PASSWORD",
+        r"TELEGRAM_[A-Z_]+", r"GH_PAT[A-Z_]*", r"GITHUB_[A-Z_]+"
     ]
 
     @staticmethod
@@ -34,6 +46,12 @@ class SecurityChecker:
         if not text: return text
         
         filtered_text = text
+        # 0. 실제 환경변수 값이 그대로 들어 있으면 가림 (짧은 값은 일반 단어와 겹칠 수 있어 8자 이상만)
+        secrets = [value for name, value in os.environ.items()
+                   if len(value) >= 8 and any(re.fullmatch(p, name) for p in SecurityChecker.SENSITIVE_PATTERNS)]
+        for value in sorted(secrets, key=len, reverse=True):
+            filtered_text = filtered_text.replace(value, "********")
+
         # 1. 키워드 기반 패턴 마스킹 (KEY=VALUE)
         for key in SecurityChecker.SENSITIVE_PATTERNS:
             filtered_text = re.sub(fr"({key})[\s:=]+[^\s]+", r"\1: ********", filtered_text)

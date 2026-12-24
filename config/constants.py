@@ -32,6 +32,9 @@ CARD_CHANNEL_ID = _env_int_safe("CARD_CHANNEL_ID", CAR_CHANNEL_ID)
 CARD_SEARCH_MODEL = os.getenv("CARD_SEARCH_MODEL", "gemini-2.5-flash-lite")
 NOTI_CHANNEL_ID = CHAT_CHANNEL_ID
 
+# SRT 는 2026-09-01 KTX 와 통합돼 기존 API 를 쓰지 않습니다. 다시 쓰려면 True.
+SRT_ENABLED = False
+
 AVAILABLE_MODELS = [
     "gemini-3.1-flash-lite-preview", # 추천: 일상 대화, 빠른 응답, 단순 요약
     "gemini-3-flash-preview",       # 추천: 일반적인 질문, 코딩 보조, 복잡한 지침 이행

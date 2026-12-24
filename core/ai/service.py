@@ -6,14 +6,12 @@ from core.ai.a2a_engine import A2AEngine
 from config.config_manager import load_model_name
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
-MODEL_NAME = load_model_name()
-
 # A2A 엔진 초기화
 a2a_engine = A2AEngine(GEMINI_API_KEY)
 
 async def analyze_intent(text, workspace_files=None, is_cli_mode=False):
     """사용자의 의도를 분석하여 행동을 결정하는 Router Agent"""
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL_NAME}:generateContent?key={GEMINI_API_KEY}"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{load_model_name()}:generateContent?key={GEMINI_API_KEY}"
     
     file_info = f"\n[현재 workspace 파일 목록]: {', '.join(workspace_files)}" if workspace_files else ""
     
@@ -68,7 +66,7 @@ async def analyze_intent(text, workspace_files=None, is_cli_mode=False):
             return {"intent": "CHAT", "chat_response": "⚠️ 서버와 연결이 원활하지 않습니다.", "thought": "Error response"}
 
 async def ask_gemini(text, workspace_files=None):
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL_NAME}:generateContent?key={GEMINI_API_KEY}"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{load_model_name()}:generateContent?key={GEMINI_API_KEY}"
     payload = {"contents": [{"parts": [{"text": f"당신은 버틀러입니다. 다음 요청에 대해 짧고 친절하게 대화하세요: {text}"}]}]}
     
     async with aiohttp.ClientSession() as session:

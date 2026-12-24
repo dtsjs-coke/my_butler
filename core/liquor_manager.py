@@ -13,6 +13,8 @@ import csv
 import io
 import json
 import uuid
+import shutil
+import functools
 import threading
 from datetime import datetime
 
@@ -20,58 +22,84 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIQUOR_FILE = os.path.join(PROJECT_ROOT, "data", "liquor_purchases.json")
 BACKUP_FILE = os.path.join(PROJECT_ROOT, "data", "liquor_purchases.bak.json")
 
-_LOCK = threading.Lock()
+# 읽기-수정-쓰기 전체를 묶는 락 (안에서 save_purchases 를 다시 부르므로 RLock)
+_LOCK = threading.RLock()
+
+LIQUOR_ERROR_MESSAGE = ("주류 구매 기록 파일이 손상되어 읽을 수 없습니다. 파일은 그대로 두었습니다. "
+                        "백업 파일을 확인하거나 CSV '전체 교체' 가져오기로 복구해 주세요.")
+
+
+class LiquorFileError(Exception):
+    """기록 파일이 있는데 읽지 못함. '비어 있음'으로 보면 다음 저장 때 전체가 사라지므로 구분합니다."""
+
+
+def _locked(func):
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        with _LOCK:
+            return func(*args, **kwargs)
+    return wrapper
 
 # ---------------------------------------------------------------------------
 # 로드 / 저장 (원자적 쓰기 + 락 — 설계 문서 2-4)
 # ---------------------------------------------------------------------------
 
-def load_purchases() -> list:
-    """파일이 없거나 비었거나 깨졌으면 빈 리스트를 반환한다(예외를 올리지 않음)."""
+def _read_data() -> dict:
+    """파일 내용 전체. 파일이 없으면 {}, 있는데 읽지 못하거나 모양이 다르면 LiquorFileError."""
     if not os.path.exists(LIQUOR_FILE):
-        return []
+        return {}
     try:
         with open(LIQUOR_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
-        return data.get("liquor_purchases", []) or []
-    except Exception:
-        return []
+        if not isinstance(data, dict):
+            raise ValueError("객체가 아님")
+        records = data.get("liquor_purchases") or []
+        if not isinstance(records, list) or not all(isinstance(r, dict) for r in records):
+            raise ValueError("구매 목록 모양이 아님")
+        if not isinstance(data.get("dismissed_merge_pairs") or [], list):
+            raise ValueError("병합 제외 목록 모양이 아님")
+    except (OSError, ValueError, RecursionError) as e:
+        print(f"[Liquor Read Error] {type(e).__name__}")
+        raise LiquorFileError(LIQUOR_ERROR_MESSAGE) from e
+    return data
+
+
+def load_purchases() -> list:
+    """파일이 없으면 빈 리스트. 읽을 수 없으면 LiquorFileError."""
+    return _read_data().get("liquor_purchases") or []
 
 
 def load_dismissed_pairs() -> list:
     """'병합 안 함' 처리된 product_key 쌍 목록. 없으면 빈 리스트(하위호환 - 기존 파일에는 이 필드가 없다)."""
-    if not os.path.exists(LIQUOR_FILE):
-        return []
-    try:
-        with open(LIQUOR_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        return data.get("dismissed_merge_pairs", []) or []
-    except Exception:
-        return []
+    return _read_data().get("dismissed_merge_pairs") or []
 
 
+@_locked
 def save_purchases(records: list, dismissed_merge_pairs=None) -> None:
-    """임시 파일에 다 쓴 뒤 os.replace()로 교체한다(원자적 쓰기). Flask threaded=True 대비 락 사용.
+    """임시 파일에 다 쓴 뒤 os.replace()로 교체한다(원자적 쓰기).
 
+    읽을 수 없는 파일 위에는 저장하지 않는다(LiquorFileError). 저장 직전의 파일은 백업으로 남긴다.
     dismissed_merge_pairs를 넘기지 않으면(대부분의 호출부가 그렇다) 파일에 이미 저장된
     값을 그대로 보존한다 - create/update/delete/merge_key 등 record만 다루는 기존 호출부가
     이 필드를 몰라도 실수로 지우지 않게 하기 위함이다.
     """
+    current = _read_data()
     if dismissed_merge_pairs is None:
-        dismissed_merge_pairs = load_dismissed_pairs()
+        dismissed_merge_pairs = current.get("dismissed_merge_pairs") or []
     payload = {
         "version": 1,
         "liquor_purchases": records,
         "dismissed_merge_pairs": dismissed_merge_pairs,
     }
+    os.makedirs(os.path.dirname(LIQUOR_FILE), exist_ok=True)
+    backup_purchases()
     tmp_path = LIQUOR_FILE + ".tmp"
-    with _LOCK:
-        os.makedirs(os.path.dirname(LIQUOR_FILE), exist_ok=True)
-        with open(tmp_path, "w", encoding="utf-8") as f:
-            json.dump(payload, f, ensure_ascii=False, indent=4)
-        os.replace(tmp_path, LIQUOR_FILE)
+    with open(tmp_path, "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False, indent=4)
+    os.replace(tmp_path, LIQUOR_FILE)
 
 
+@_locked
 def dismiss_merge_suggestion(key_a: str, key_b: str) -> None:
     """product_key 쌍을 '병합 제안 안 보이게' 목록에 영구 추가한다. 순서 무관하게 정렬 저장.
     이미 등록된 쌍이면 아무 것도 하지 않는다(중복 추가 방지)."""
@@ -86,15 +114,13 @@ def dismiss_merge_suggestion(key_a: str, key_b: str) -> None:
 
 
 def backup_purchases() -> None:
-    """replace 모드 CSV 가져오기 직전 1회 백업(설계 문서 2-4, 4-7)."""
+    """지금 파일을 백업 파일로 복사 (저장 직전, replace 가져오기 직전)."""
     if not os.path.exists(LIQUOR_FILE):
         return
     try:
-        with open(LIQUOR_FILE, "r", encoding="utf-8") as src:
-            content = src.read()
-        with open(BACKUP_FILE, "w", encoding="utf-8") as dst:
-            dst.write(content)
-    except Exception as e:
+        shutil.copyfile(LIQUOR_FILE, BACKUP_FILE + ".tmp")
+        os.replace(BACKUP_FILE + ".tmp", BACKUP_FILE)
+    except OSError as e:
         print(f"[Liquor Backup Error] {e}")
 
 
@@ -202,6 +228,7 @@ def _to_number_or_none(v):
 # CRUD (설계 문서 5-2 ~ 5-6)
 # ---------------------------------------------------------------------------
 
+@_locked
 def create_purchase(payload: dict):
     """1건 추가. 반환: (record, error_reason). 성공 시 error_reason은 None."""
     date = (payload.get("date") or "").strip()
@@ -264,6 +291,7 @@ _EDITABLE_FIELDS_INT = ("volume_ml",)
 _EDITABLE_FIELDS_NUM = ("fx_amount", "fx_rate")
 
 
+@_locked
 def update_purchase(purchase_id: str, payload: dict):
     """부분 수정. 반환: (record, error_reason)."""
     records = load_purchases()
@@ -300,6 +328,7 @@ def update_purchase(purchase_id: str, payload: dict):
     return None, "not_found"
 
 
+@_locked
 def delete_purchase(purchase_id: str) -> bool:
     records = load_purchases()
     new_records = [r for r in records if r.get("id") != purchase_id]
@@ -309,6 +338,7 @@ def delete_purchase(purchase_id: str) -> bool:
     return True
 
 
+@_locked
 def merge_product_keys(from_keys: list, to_key: str) -> int:
     """3-4의 병합 기능. name_raw는 건드리지 않는다. 반환: 변경된 레코드 수."""
     records = load_purchases()
@@ -482,6 +512,7 @@ def _decode_csv_bytes(file_bytes: bytes):
     return None
 
 
+@_locked
 def import_csv(file_bytes: bytes, dry_run: bool, mode: str):
     """CSV 가져오기. 반환: (http_status, response_dict).
 
@@ -507,7 +538,13 @@ def import_csv(file_bytes: bytes, dry_run: bool, mode: str):
     if missing:
         return 400, {"status": "failed", "reason": "missing_columns", "missing": missing}
 
-    existing_records = load_purchases()
+    corrupted = False
+    try:
+        existing_records = load_purchases()
+    except LiquorFileError:
+        if mode != "replace":
+            raise
+        existing_records, corrupted = [], True  # 전체 교체는 손상 파일의 복구 경로
 
     errors = []
     warnings = []
@@ -620,7 +657,10 @@ def import_csv(file_bytes: bytes, dry_run: bool, mode: str):
         total_after = base_count + parsed
     else:
         if mode == "replace":
-            backup_purchases()
+            if corrupted:  # 손상 파일은 지우지 않고 다른 이름으로 보관
+                os.replace(LIQUOR_FILE, f"{LIQUOR_FILE}.corrupt-{datetime.now():%Y%m%d-%H%M%S-%f}")
+            else:
+                backup_purchases()
             base_records = []
         else:
             base_records = existing_records

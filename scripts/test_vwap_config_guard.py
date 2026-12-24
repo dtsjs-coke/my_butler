@@ -384,6 +384,32 @@ def test_win_rate():
     check("청산이 없는 봇은 0% (나누기 오류 없음)", '"closed_trades": 0' in flat.replace('":0', '": 0'))
 
 
+def test_unclean_and_status():
+    print("\n6-2. 공백·소문자가 섞인 값, 깨진 값의 상태 API")
+    cfg = VwapConfigManager.get_default_config()
+    cfg.update(real_market="us ", real_interval="1m ", real_ticker=" aapl")
+    p = cg.find_problems(cfg, "REAL")
+    check("공백·소문자가 섞인 시장·봉 주기·종목은 문제로 보고", len(p) == 3, p)
+    fixed = cg.fallback_config(cfg, "REAL")
+    check("안전 기본값 설정에서는 정리한 값을 써서 손절 유지", fixed is not None and fixed["real_ticker"] == "AAPL"
+          and fixed["real_market"] == "US" and fixed["real_interval"] == "1m" and cg.find_problems(fixed, "REAL") == [], fixed)
+
+    h.reset_data_dir()
+    broken = VwapConfigManager.get_default_config()
+    broken.update(virtual_1_initial_balance="abc", real_initial_balance=float("nan"), virtual_2_initial_balance=[1],
+                  virtual_3_ticker=float("nan"), real_ticker=["x"])
+    with open(cm.CONFIG_PATH, "w", encoding="utf-8") as fp:
+        json.dump(broken, fp)
+    with mock.patch.object(va, "TossBroker", h.FakeTossBroker):
+        r = client().get("/vwap/api/status")
+    text = r.get_data(as_text=True)
+    check("깨진 값이 있어도 상태 API 200, 응답에 NaN 없음", r.status_code == 200 and "NaN" not in text, (r.status_code, text[:200]))
+    body = r.get_json() or {}
+    reasons = [(body.get("virtual_bots") or {}).get("VIRTUAL_1", {}).get("reason_text", ""),
+               (body.get("real_bot") or {}).get("reason_text", "")]
+    check("정지 상태 사유에 설정 값 오류 표시", all("설정 값 오류" in t for t in reasons), reasons)
+
+
 def test_dashboard():
     print("\n7. 화면")
     with open(os.path.join(PROJECT_ROOT, "api", "templates", "vwap_dashboard.html"), encoding="utf-8") as f:
@@ -410,7 +436,7 @@ def main():
     print("=" * 70)
     print(" VWAP 설정 범위 검사·시작 거부·실행 중 방어·승률(ADR-0018) 검증 (임시 DATA_DIR: %s)" % h.TMP_DIR)
     print("=" * 70)
-    for fn in (test_values, test_save_api, test_start_api, test_running_guard, test_no_last_good, test_win_rate, test_dashboard):
+    for fn in (test_values, test_save_api, test_start_api, test_running_guard, test_no_last_good, test_win_rate, test_unclean_and_status, test_dashboard):
         try:
             fn()
         except Exception:

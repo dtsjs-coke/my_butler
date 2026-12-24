@@ -80,6 +80,10 @@ class SRTMainMenuView(discord.ui.View):
         super().__init__()
         self.user_id = user_id
 
+    async def interaction_check(self, interaction: discord.Interaction):
+        # 메뉴를 연 관리자만 버튼을 누를 수 있습니다 (!srt 는 관리자만 열 수 있음)
+        return interaction.user.id == self.user_id
+
     @discord.ui.button(label="기차 예약", style=discord.ButtonStyle.primary, emoji="🎫")
     async def reserve_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_message("🚆 예약 단계를 시작합니다.", view=SRTStationView(), ephemeral=True)

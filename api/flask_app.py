@@ -18,6 +18,7 @@ from config.config_manager import (
     save_queue, serialize_queue
 )
 from core.srt.service import reservation_queue
+from config.constants import SRT_ENABLED
 from SRT.passenger import Adult, Child, Senior, Disability1To3
 from SRT import SeatType
 
@@ -44,7 +45,7 @@ def home():
 @app.route('/trains')
 def trains_page():
     stations = load_stations()
-    return render_template('trains.html', stations=stations)
+    return render_template('trains.html', stations=stations, srt_enabled=SRT_ENABLED)
 
 @app.route('/api/srt/queue', methods=['GET', 'DELETE'])
 @session_or_token
@@ -76,6 +77,9 @@ def manage_srt_queue():
 @session_or_token
 def api_srt_reserve():
     from datetime import datetime
+    if not SRT_ENABLED:
+        return jsonify({"status": "failed", "reason": "srt_disabled",
+                        "message": "SRT 예약은 현재 운영하지 않습니다. 코레일+ 앱을 이용해 주세요."}), 503
     data = request.get_json()
     # 기본 검증
     if not data.get('dep') or not data.get('arr') or not data.get('date'):
@@ -521,6 +525,12 @@ def manage_settlements():
                 return jsonify({"status": "success"}), 200
             except Exception as e:
                 return jsonify({"status": "failed", "reason": str(e)}), 500
+
+@app.errorhandler(liquor_manager.LiquorFileError)
+def handle_liquor_file_error(error):
+    # 화면이 reason 을 그대로 보여 주므로 reason 에도 쉬운 문구를 담습니다
+    message = str(error)
+    return jsonify({"status": "failed", "reason": message, "message": message}), 503
 
 @app.route('/liquor')
 def liquor_page():

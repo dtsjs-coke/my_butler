@@ -1,0 +1,183 @@
+"""
+JSON 파일 보호 검증: 주류 기록(손상 시 덮어쓰지 않음)과 설정 JSON(원자 저장·손상 사본). 임시 폴더만 사용합니다.
+
+실행:  python scripts/test_json_safety.py
+"""
+import io
+import json
+import os
+import shutil
+import socket
+import sys
+import tempfile
+import threading
+import traceback
+from unittest import mock
+
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
+SYNC_FILE = os.path.join(os.path.dirname(PROJECT_ROOT), "sync_manager", "sync_s9.py")
+for _p in (PROJECT_ROOT, SCRIPTS_DIR):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+import dotenv  # noqa: E402
+dotenv.load_dotenv = lambda *a, **k: False  # 테스트는 .env 를 읽지 않음
+
+import test_vwap_reliability as h  # noqa: E402  (VWAP DATA_DIR 임시화 + 운영 data/ 해시)
+
+NET_ATTEMPTS = []
+
+
+def _blocked_connect(self, address, *a, **k):
+    NET_ATTEMPTS.append(address)
+    raise OSError("테스트: 네트워크 금지")
+
+
+socket.socket.connect = _blocked_connect
+socket.socket.connect_ex = _blocked_connect
+
+import config.config_manager as conf  # noqa: E402
+from core import liquor_manager as lm  # noqa: E402
+
+TMP = tempfile.mkdtemp(prefix="json_safety_test_")
+conf.QUEUE_FILE = os.path.join(TMP, "reservations.json")
+import api.flask_app as fa  # noqa: E402
+from core.vwap.crypto import VwapCrypto  # noqa: E402
+
+lm.LIQUOR_FILE = os.path.join(TMP, "liquor_purchases.json")
+lm.BACKUP_FILE = os.path.join(TMP, "liquor_purchases.bak.json")
+check = h.check
+BROKEN = b'{"liquor_purchases": [{"id": "1"'
+CSV = "일자,술이름,가격\n2026-01-01,새술,1000\n".encode("utf-8-sig")
+
+
+def write(path, data):
+    with open(path, "wb") as f:
+        f.write(data)
+
+
+def read(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def corrupt_copies(name):
+    return [n for n in os.listdir(TMP) if n.startswith(name + ".corrupt-")]
+
+
+def raises(fn):
+    try:
+        fn()
+    except lm.LiquorFileError:
+        return True
+    return False
+
+
+def test_liquor():
+    print("\n1. 주류 기록")
+    payload = {"date": "2026-01-01", "name_raw": "술", "price_krw": 1}
+    for name, content in (("잘린 JSON", BROKEN), ("빈 파일", b""), ("목록 모양 아님", b'{"liquor_purchases": "x"}'),
+                          ("배열", b"[1]"), ("UTF-8 아님", b"\xff\xfe\x00")):
+        write(lm.LIQUOR_FILE, content)
+        refused = [raises(lm.list_purchases_sorted), raises(lm.load_dismissed_pairs),
+                   raises(lambda: lm.create_purchase(payload)), raises(lambda: lm.update_purchase("1", {"note": "x"})),
+                   raises(lambda: lm.delete_purchase("1")), raises(lambda: lm.merge_product_keys(["a"], "b")),
+                   raises(lambda: lm.dismiss_merge_suggestion("a", "b")), raises(lambda: lm.save_purchases([])),
+                   raises(lambda: lm.import_csv(CSV, False, "append")), raises(lambda: lm.import_csv(CSV, True, "append"))]
+        check(f"{name}: 조회·추가·수정·삭제·병합·append 거부, 파일 그대로", all(refused) and read(lm.LIQUOR_FILE) == content, refused)
+
+    client = fa.app.test_client()
+    client.set_cookie("vwap_session", VwapCrypto.generate_session_token("admin"))
+    write(lm.LIQUOR_FILE, BROKEN)
+    calls = [client.get("/api/liquor_purchases"), client.post("/api/liquor_purchases", json=payload),
+             client.put("/api/liquor_purchases", json={"id": "1"}), client.delete("/api/liquor_purchases", json={"id": "1"}),
+             client.post("/api/liquor_purchases/merge_key", json={"from_keys": ["a"], "to_key": "b"}),
+             client.post("/api/liquor_purchases/dismiss_suggestion", json={"a": "a", "b": "b"}),
+             client.post("/api/liquor_purchases/import", data={"file": (io.BytesIO(CSV), "a.csv"), "dry_run": "false",
+                                                              "mode": "append"})]
+    check("API 는 503 과 한글 message", [r.status_code for r in calls] == [503] * 7
+          and all("손상" in r.get_json()["message"] and r.get_json()["status"] == "failed" for r in calls),
+          [r.status_code for r in calls])
+
+    status, body = lm.import_csv(CSV, True, "replace")
+    check("replace 미리보기는 파일을 건드리지 않음", status == 200 and read(lm.LIQUOR_FILE) == BROKEN
+          and not corrupt_copies("liquor_purchases.json"))
+    status, body = lm.import_csv(CSV, False, "replace")
+    copies = corrupt_copies("liquor_purchases.json")
+    check("replace 가져오기: 손상 파일 보관 후 복구", status == 200 and len(copies) == 1
+          and read(os.path.join(TMP, copies[0])) == BROKEN and [r["name_raw"] for r in lm.load_purchases()] == ["새술"], copies)
+
+    before = read(lm.LIQUOR_FILE)
+    lm.create_purchase(payload)
+    check("저장 직전의 정상 파일이 백업으로 남음", read(lm.BACKUP_FILE) == before)
+    before = read(lm.LIQUOR_FILE)
+    lm.import_csv(CSV, False, "replace")
+    check("replace 직전 백업 유지", read(lm.BACKUP_FILE) == before)
+
+    lm.save_purchases([])
+    errors = []
+
+    def add():
+        try:
+            for _ in range(10):
+                lm.create_purchase(payload)
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
+
+    threads = [threading.Thread(target=add) for _ in range(5)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    check("동시에 추가해도 50건 모두 저장", not errors and len(lm.load_purchases()) == 50, (errors[:1], len(lm.load_purchases())))
+
+
+def test_config_json():
+    print("\n2. 설정 JSON")
+    path = os.path.join(TMP, "keywords.json")
+    conf.save_json(path, ["a"])
+    check("저장·읽기 왕복", conf.load_json(path, []) == ["a"])
+    with mock.patch.object(conf.json, "dump", side_effect=OSError("disk")):
+        try:
+            conf.save_json(path, ["b"])
+        except OSError:
+            pass
+    check("쓰다가 실패해도 기존 파일 유지, 임시 파일 없음", conf.load_json(path, []) == ["a"]
+          and not [n for n in os.listdir(TMP) if n.endswith(".tmp")])
+    write(path, b"[broken")
+    with mock.patch.object(conf.logging.Logger, "warning") as warning:
+        values = [conf.load_json(path, ["기본"]) for _ in range(3)]
+    copies = corrupt_copies("keywords.json")
+    check("손상 파일: 기본값 + 사본 1개 + 경고 1회", values == [["기본"]] * 3 and len(copies) == 1
+          and read(os.path.join(TMP, copies[0])) == b"[broken" and warning.call_count == 1, (copies, warning.call_count))
+    check("없는 파일은 기본값", conf.load_json(os.path.join(TMP, "none.json"), {"a": 1}) == {"a": 1})
+
+
+def test_sync_excludes():
+    print("\n3. 동기화 제외")
+    with open(SYNC_FILE, encoding="utf-8") as f:
+        source = f.read()
+    block = source[source.index("BASE_EXCLUDES = ["):source.index("REMOTE_DELETE_PROTECT")]
+    check("손상 사본·임시 파일은 전송 제외", '"data/*.corrupt-*"' in block and '"data/*.tmp"' in block)
+
+
+def main():
+    for fn in (test_liquor, test_config_json, test_sync_excludes):
+        try:
+            fn()
+        except Exception:
+            h.RESULTS.append((fn.__name__ + " (예외)", False))
+            traceback.print_exc()
+    print("\n4. 안전")
+    check("네트워크 연결 시도 0회", not NET_ATTEMPTS, NET_ATTEMPTS[:3])
+    shutil.rmtree(TMP, ignore_errors=True)
+    shutil.rmtree(h.TMP_DIR, ignore_errors=True)
+    check("운영 data/ 파일 변경 없음", h._hash_dir(h.REAL_DATA_DIR) == h.REAL_DATA_HASH_BEFORE)
+    passed = sum(1 for _, ok in h.RESULTS if ok)
+    print(f"\n 결과: {passed}/{len(h.RESULTS)} 통과")
+    sys.exit(0 if passed == len(h.RESULTS) else 1)
+
+
+if __name__ == "__main__":
+    main()

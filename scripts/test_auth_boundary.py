@@ -310,7 +310,8 @@ def test_a3_session():
         ok = (404,) if (m, p) == ("DELETE", "/api/srt/queue") else (200,)
         check(f"세션 {m} {p} → 인증 통과 {ok}", r.status_code in ok, f"{r.status_code} {r.get_data(as_text=True)[:80]}")
     r = call(c, "POST", "/api/srt/reserve", {"dep": "a", "arr": "b"})
-    check("세션 POST /api/srt/reserve → 인증 통과(400 missing_data)", r.status_code == 400, r.status_code)
+    check("세션 POST /api/srt/reserve → 인증 통과(SRT 중지 중이라 503 srt_disabled)",
+          r.status_code == 503 and r.get_json().get("reason") == "srt_disabled", r.status_code)
     # 2026-10-08 사용자 결정: 시스템 상태는 로그인 없이 공개
     check("미인증 GET /api/system_status → 200 (2026-10-08 사용자 결정: 공개)", call(anon(), "GET", "/api/system_status").status_code == 200)
     # 2026-10-08 사용자 결정: SRT 대기열 조회·삭제·예매는 로그인 필요 (여행 일정 노출 방지)

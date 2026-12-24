@@ -5,7 +5,7 @@ import asyncio
 import py_compile
 import tempfile
 from datetime import datetime
-from utils.security import SecurityChecker, FileManager
+from utils.security import SecurityChecker, FileManager, safe_subprocess_env
 from config.constants import A2A_TIERS
 
 # 프로젝트 루트 경로를 기준으로 workspace 경로 설정
@@ -87,6 +87,7 @@ class A2AEngine:
             process = await asyncio.create_subprocess_exec(
                 python_cmd, file_name,
                 cwd=WORKSPACE_DIR,
+                env=safe_subprocess_env(),
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE
             )

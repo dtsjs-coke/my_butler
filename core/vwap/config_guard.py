@@ -128,6 +128,22 @@ def check_value(key: str, value):
     return _check_text(name, item, value.strip())
 
 
+def safe_number(value, default=0.0) -> float:
+    """화면 표시용 숫자 변환. 숫자가 아니거나 NaN·inf 면 default (응답이 깨지지 않게)."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return number if math.isfinite(number) else default
+
+
+def _is_unclean(item: str, value) -> bool:
+    """검사는 정리한 값으로 통과해도 봇은 원본을 쓰므로, 공백·소문자가 섞인 글자 값은 문제입니다."""
+    if item not in TEXT_LABELS or not isinstance(value, str):
+        return False
+    return value != value.strip() or (item in ("ticker", "market") and value != value.upper())
+
+
 def _bad_items(config: dict, prefix: str) -> dict:
     """{항목: 문제 문구}"""
     bad = {}
@@ -136,9 +152,14 @@ def _bad_items(config: dict, prefix: str) -> dict:
         if key not in config and item not in _REQUIRED:
             continue
         try:
-            check_value(key, config.get(key))
+            cleaned = check_value(key, config.get(key))
         except ConfigValueError as e:
             bad[item] = str(e)
+            continue
+        if _is_unclean(item, config.get(key)):
+            who = split_key(key)[0]
+            bad[item] = (f"{who}{TEXT_LABELS[item]}: 공백이나 소문자가 섞여 있습니다. "
+                         f"'{cleaned}' 로 다시 저장해 주세요. (입력값: '{_shown(config.get(key))}')")
     return bad
 
 
@@ -155,9 +176,17 @@ def fallback_config(config: dict, mode: str):
     if config.get(LOAD_ERROR_KEY):
         return None
     bad = _bad_items(config, prefix)
+    fixed = dict(config)
+    for item in list(bad):   # 공백·소문자만 문제인 값은 정리해서 그대로 씀 (손절이 멈추지 않게)
+        key = f"{prefix}_{item}"
+        if _is_unclean(item, config.get(key)):
+            try:
+                fixed[key] = check_value(key, config.get(key))
+                del bad[item]
+            except ConfigValueError:
+                pass
     if "ticker" in bad:
         return None
-    fixed = dict(config)
     for item in bad:
-        fixed[f"{prefix}_{item}"] = infer_market(config[f"{prefix}_ticker"]) if item == "market" else _FALLBACK[item]
+        fixed[f"{prefix}_{item}"] = infer_market(fixed[f"{prefix}_ticker"]) if item == "market" else _FALLBACK[item]
     return fixed

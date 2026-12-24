@@ -1,7 +1,7 @@
 import os
+import re
 import time
 import json
-import subprocess
 import asyncio
 import requests
 from datetime import datetime
@@ -21,6 +21,8 @@ PM2_HOME = os.getenv("PM2_HOME", f"{os.path.expanduser('~')}/.pm2")
 LOG_PATH = f"{PM2_HOME}/logs/{TARGET_APP}-error.log"
 LOCAL_API_URL = "http://127.0.0.1:5000/send"
 CHECK_INTERVAL = 60  # 기본 60초
+LOG_READ_LIMIT = 64 * 1024        # 한 번에 읽는 로그 최대 크기
+REPORT_REPEAT_SEC = 6 * 60 * 60   # 같은 오류는 이 시간에 한 번만 보고
 
 class ButlerAgent:
     def __init__(self):
@@ -28,6 +30,7 @@ class ButlerAgent:
         if os.path.exists(LOG_PATH):
             self.last_log_size = os.path.getsize(LOG_PATH)
         self.config = load_agent_config()
+        self.reported_errors = {}  # 오류 모양 -> 마지막 보고 시각 (메모리 보관)
         print(f"🚀 Butler Agent initialized. Watching {LOG_PATH}")
 
     def send_discord(self, content, channel_id=STATUS_CHANNEL_ID):
@@ -66,62 +69,70 @@ class ButlerAgent:
             return False
 
     async def analyze_logs(self):
-        """에러 로그 감시 및 자가 치유 제안"""
+        """에러 로그 감시 및 진단 보고 (자동 수정은 하지 않음)"""
         if not os.path.exists(LOG_PATH):
             return
 
         current_size = os.path.getsize(LOG_PATH)
-        if current_size <= self.last_log_size:
+        if current_size < self.last_log_size:  # 로그가 회전돼 작아짐 -> 처음부터
+            self.last_log_size = 0
+        if current_size == self.last_log_size:
             return
 
-        with open(LOG_PATH, 'r') as f:
+        with open(LOG_PATH, 'rb') as f:
             f.seek(self.last_log_size)
-            new_logs = f.read()
-        
-        self.last_log_size = current_size
+            raw = f.read(LOG_READ_LIMIT)
 
-        if "Exception" in new_logs or "Error" in new_logs:
-            prompt = f"""당신은 Butler AI의 시스템 관리자입니다. 다음 에러 로그를 보고 원인을 진단한 후, 코드를 수정해야 한다면 수정된 전체 코드 또는 패치 내용을 JSON 형식으로 제안하세요.
-형식: {{"analysis": "...", "need_fix": true, "patch": "...", "file": "..."}}
+        self.last_log_size += len(raw)
+        new_logs = raw.decode('utf-8', errors='replace')
+
+        now = time.monotonic()
+        self.reported_errors = {k: t for k, t in self.reported_errors.items() if now - t < REPORT_REPEAT_SEC}
+        fresh = {}       # 아직 보고하지 않은 오류 모양
+        excerpt_end = 0  # 새 오류가 마지막으로 나온 위치
+        position = 0
+        for line in new_logs.splitlines(keepends=True):
+            position += len(line)
+            if "Exception" not in line and "Error" not in line:
+                continue
+            signature = re.sub(r"0x[0-9a-fA-F]+|\d+", "#", line).strip()
+            if signature not in self.reported_errors:
+                fresh[signature] = now
+                excerpt_end = position
+        if not fresh:
+            return
+
+        prompt = f"""당신은 Butler AI의 시스템 관리자입니다. 다음 에러 로그를 보고 원인을 짧게 진단해 주세요. 코드를 고치지는 않습니다.
 
 로그:
-{new_logs[-1000:]}"""
-            # JSON 응답을 위해 analyze_intent의 스키마 구조를 빌려쓰거나 ask_gemini 활용
+{new_logs[:excerpt_end][-1000:]}"""
+        try:
             analysis_text = await ask_gemini(prompt)
-            
-            try:
-                # 분석 결과에서 JSON 추출 (추후 정교화 필요)
-                # 현재는 텍스트 보고 위주로 구현
-                action_id = add_pending_action("SELF_HEALING", analysis_text, proposed_patch=None)
+            action_id = add_pending_action("SELF_HEALING", analysis_text, proposed_patch=None)
 
-                report = f"""🚨 **자가 진단 보고 (ID: {action_id})**
+            report = f"""🚨 **자가 진단 보고 (ID: {action_id})**
 
 **[분석 결과]**
 {analysis_text[:1500]}
 
-✅ 이 문제를 해결하기 위해 코드를 수정하시겠습니까? `!승인 {{action_id}}` 명령어를 입력하세요."""
-                self.send_discord(report, CHAT_CHANNEL_ID)
-            except Exception as e:
-                print(f"Analysis handling error: {e}")
+ℹ️ 자동 수정은 하지 않습니다. 필요하면 PC 에서 수정하세요."""
+            self.send_discord(report, CHAT_CHANNEL_ID)
+            self.reported_errors.update(fresh)
+        except Exception as e:
+            print(f"Analysis handling failed: {type(e).__name__}")
 
     async def process_pending_actions(self):
-        """승인된 액션 실행 (파일 수정 및 재시작)"""
+        """예전에 '승인' 상태로 남은 항목은 확인 처리만 합니다 (수정·재시작 없음)"""
         self.config = load_agent_config()
-        for action in self.config["pending_actions"]:
-            if action["status"] == "approved":
-                print(f"🛠 Executing approved action: {action['id']}")
-                # TODO: 실제 파일 수정 로직 (A2AEngine과 연동)
-                # 여기서는 완료 보고만 수행
-                action["status"] = "completed"
-                save_agent_config(self.config)
-                self.send_discord(f"✅ **작업 완료**: {action['id']}가 성공적으로 적용되었습니다.", CHAT_CHANNEL_ID)
-                
-                # 서비스 재시작
-                subprocess.run(["/data/data/com.termux/files/usr/bin/pm2", "restart", TARGET_APP])
+        approved = [a for a in self.config["pending_actions"] if a["status"] == "approved"]
+        if approved:
+            for action in approved:
+                action["status"] = "acknowledged"
+            save_agent_config(self.config)
 
     async def run(self):
         self.send_discord("""🤖 **Butler Agent v2 가동 시작**
-자가 치유 및 발열 관리 모드가 활성화되었습니다.""")
+오류 진단 알림과 발열 관리가 켜졌습니다.""")
         
         while True:
             # 1. 시스템 체크

@@ -4,6 +4,8 @@ import asyncio
 from datetime import datetime
 from config.config_manager import load_keywords
 
+MAX_PENDING_ACTIONS = 50  # 최근 것만 보관
+
 # 설정 파일 경로
 AGENT_CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent_state", "agent_config.json")
 
@@ -45,14 +47,16 @@ def add_pending_action(action_type, details, proposed_patch=None):
         "timestamp": datetime.now().isoformat()
     }
     config["pending_actions"].append(action)
+    config["pending_actions"] = config["pending_actions"][-MAX_PENDING_ACTIONS:]
     save_agent_config(config)
     return action_id
 
 def resolve_action(action_id, approved=True):
+    """approved=True 는 '확인 처리'만 합니다(자동 수정·재시작 없음)."""
     config = load_agent_config()
     for action in config["pending_actions"]:
         if action["id"] == action_id:
-            action["status"] = "approved" if approved else "rejected"
+            action["status"] = "acknowledged" if approved else "rejected"
             save_agent_config(config)
             return action
     return None

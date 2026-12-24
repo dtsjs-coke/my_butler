@@ -36,6 +36,7 @@ from core.car_alerts import start_car_alerts
 from core.card_alerts import start_card_alerts
 from api.flask_app import run_flask
 from utils.system_status import get_system_status_embed, get_battery_short_report
+from utils.security import safe_subprocess_env
 from core.srt import service as srt_service
 from core.ktx import service as ktx_service
 
@@ -47,6 +48,17 @@ client = discord.Client(intents=intents)
 # 글로벌 초기화 플래그
 _tasks_started = False
 
+ADMIN_ONLY_MESSAGE = "관리자만 바꿀 수 있습니다."
+SRT_DISABLED_MESSAGE = "SRT 예약은 현재 운영하지 않습니다. 코레일+ 앱을 이용해 주세요."
+# 기차 채널·뉴스 채널에서 저장된 목록을 바꾸는 명령 (관리자 전용)
+TRAIN_WRITE_COMMANDS = ("!역 추가 ", "!역 삭제 ", "!ktx역 추가 ", "!ktx역 삭제 ")
+NEWS_WRITE_COMMANDS = ("!뉴스 추가 ", "!뉴스 삭제 ")
+
+
+def is_admin(user_id):
+    """관리자 판정은 이 함수 하나로 합니다. 관리자 ID 가 0(미설정)이면 아무도 관리자가 아닙니다."""
+    return bool(DISCORD_ADMIN_USER_ID) and user_id == DISCORD_ADMIN_USER_ID
+
 @client.event
 async def on_ready():
     global _tasks_started
@@ -57,7 +69,7 @@ async def on_ready():
         if not news_loop.is_running():
             news_loop.start(client)
         
-        if not srt_reservation_loop.is_running():
+        if SRT_ENABLED and not srt_reservation_loop.is_running():
             srt_reservation_loop.start(client)
             
         if not ktx_reservation_loop.is_running():
@@ -88,6 +100,8 @@ async def on_ready():
 
 async def handle_a2a_task(message, request):
     """A2A 작업을 처리하는 공통 함수"""
+    if not is_admin(message.author.id):  # 어느 채널에서 불러도 관리자만 (방어 한 겹 더)
+        return
     status_msg = await message.channel.send("🚀 **A2A 에이전트 가동**")
     
     # 정규표현식으로 파일명 추출
@@ -119,7 +133,8 @@ async def handle_a2a_task(message, request):
 
 @client.event
 async def on_message(message):
-    if message.author == client.user:
+    # 자기 자신·다른 봇·웹훅이 보낸 메시지는 무시
+    if message.author == client.user or message.author.bot or message.webhook_id:
         return
 
     content = message.content
@@ -127,9 +142,12 @@ async def on_message(message):
 
     # 1. SRT & KTX 예약 채널
     if channel_id == SRT_CHANNEL_ID:
+        if content.startswith(TRAIN_WRITE_COMMANDS) and not is_admin(message.author.id):
+            await message.channel.send(ADMIN_ONLY_MESSAGE)
+            return
         if content == "!help":
             help_text = """🚆 **기차 예약 채널 도움말**
-- `!srt`: SRT 메인 예약 메뉴
+- `!srt`: SRT 예약 메뉴
 - `!ktx`: KTX 메인 예약 메뉴
 - `!역 리스트`: 설정된 SRT 역 목록
 - `!역 추가 [역명]`, `!역 삭제 [역명]`
@@ -137,8 +155,13 @@ async def on_message(message):
 - `!ktx역 추가 [역명]`, `!ktx역 삭제 [역명]`"""
             await message.channel.send(help_text)
         elif content == "!srt":
-            view = SRTMainMenuView(message.author.id)
-            await message.channel.send("🚆 **SRT 예약 메뉴**", view=view)
+            if not SRT_ENABLED:
+                await message.channel.send(SRT_DISABLED_MESSAGE)
+            elif not is_admin(message.author.id):
+                await message.channel.send(ADMIN_ONLY_MESSAGE)
+            else:
+                view = SRTMainMenuView(message.author.id)
+                await message.channel.send("🚆 **SRT 예약 메뉴**", view=view)
         elif content == "!ktx":
             # view = KTXMainMenuView(message.author.id)
             # await message.channel.send("🚆 **KTX 예약 메뉴**", view=view)
@@ -193,6 +216,9 @@ async def on_message(message):
 
     # 2. 뉴스 채널
     elif channel_id == NEWS_CHANNEL_ID:
+        if content.startswith(NEWS_WRITE_COMMANDS) and not is_admin(message.author.id):
+            await message.channel.send(ADMIN_ONLY_MESSAGE)
+            return
         if content == "!help":
             help_text = """📰 **뉴스 채널 도움말**
 - `!뉴스 리스트`: 현재 추적 중인 키워드 목록
@@ -241,6 +267,9 @@ async def on_message(message):
                     await message.channel.send("❌ 시스템 정보를 분석할 수 없습니다.")
                 return
 
+            if not is_admin(message.author.id):  # AI 대화는 관리자만
+                return
+
             async with message.channel.typing():
                 # 실시간 파일 목록 가져오기
                 workspace_dir = os.path.join(PROJECT_ROOT, "workspace")
@@ -257,6 +286,8 @@ async def on_message(message):
 
     # 4. CHAT / A2A 채널
     elif channel_id == CHAT_CHANNEL_ID:
+        if not is_admin(message.author.id):
+            return
         if content == "!help":
             help_text = f"""🤖 **버틀러 Pro 통합 도움말**
 
@@ -301,7 +332,7 @@ async def on_message(message):
             from core.agent_manager import resolve_action
             action = resolve_action(action_id, approved=True)
             if action:
-                await message.channel.send(f"🆗 **승인 완료**: ID `{action_id}` 작업을 곧 실행합니다.")
+                await message.channel.send(f"🆗 **확인 처리**: ID `{action_id}` 를 확인한 것으로 표시했습니다.\n자동 수정이나 재시작은 하지 않습니다. 필요하면 PC 에서 수정하세요.")
             else:
                 await message.channel.send(f"❌ **오류**: 유효하지 않은 ID `{action_id}` 입니다.")
         elif content.startswith("!a2a "):
@@ -361,7 +392,10 @@ async def on_message(message):
                         embed = get_system_status_embed()
                         await message.channel.send("📱 시스템 상태를 확인합니다.", embed=embed)
                     elif tool == "SRT":
-                        await message.channel.send("🚆 SRT 예약 관련 문의시군요. `!srt` 명령어를 사용하시거나 구체적인 역 정보를 말씀해주세요.")
+                        if SRT_ENABLED:
+                            await message.channel.send("🚆 SRT 예약 관련 문의시군요. `!srt` 명령어를 사용하시거나 구체적인 역 정보를 말씀해주세요.")
+                        else:
+                            await message.channel.send(SRT_DISABLED_MESSAGE)
                     elif tool == "KTX":
                         await message.channel.send("🚆 KTX 예약 관련 문의시군요. `!ktx` 명령어를 사용하시거나 구체적인 역 정보를 말씀해주세요.")
                     elif tool == "VIBRATE":
@@ -377,7 +411,7 @@ async def on_message(message):
 
     # 5. CLI Agent 전용 채널 (관리자 전용)
     elif channel_id == CLI_CHANNEL_ID:
-        if message.author.id != DISCORD_ADMIN_USER_ID:
+        if not is_admin(message.author.id):
             return 
 
         if content == "!help":
@@ -400,10 +434,14 @@ async def on_message(message):
                 thought = analysis.get("thought")
                 await message.channel.send(f"💻 **실행 계획:** {thought}\n> `{cmd}`")
                 
+                if not is_admin(message.author.id):  # 실행 직전 한 번 더 확인
+                    return
+
                 try:
                     process = await asyncio.create_subprocess_shell(
                         cmd,
                         cwd=PROJECT_ROOT,
+                        env=safe_subprocess_env(),
                         stdout=asyncio.subprocess.PIPE,
                         stderr=asyncio.subprocess.PIPE
                     )

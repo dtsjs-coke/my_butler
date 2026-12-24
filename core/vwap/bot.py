@@ -604,10 +604,13 @@ class VWAPBot:
                     mode_prefix = mode.lower()
                     self._restore_overwritten_crash_record_locked(config, mode_prefix)
                     
+                    # (ADR-0018) 파일의 값이 깨져 있어도 상태 응답은 깨지지 않게
                     ticker = config.get(f"{mode_prefix}_ticker", "AAPL")
                     market = config.get(f"{mode_prefix}_market", "US")
                     interval = config.get(f"{mode_prefix}_interval", "1m")
-                    initial_balance = float(config.get(f"{mode_prefix}_initial_balance", 10000000.0))
+                    ticker, market, interval = (v if isinstance(v, str) else "" for v in (ticker, market, interval))
+                    initial_balance = config_guard.safe_number(
+                        config.get(f"{mode_prefix}_initial_balance", 10000000.0))
                     
                     self.status_cache["ticker"] = ticker
                     self.status_cache["market"] = market
@@ -664,7 +667,15 @@ class VWAPBot:
                 except Exception:
                     pass
                 self.status_cache["reason_code"] = "BOT_STOPPED"
-                self.status_cache["reason_text"] = self._stop_note or "봇이 정지 상태입니다."
+                reason_text = self._stop_note or "봇이 정지 상태입니다."
+                try:
+                    stop_mode = "VIRTUAL_1" if self.mode == "VIRTUAL" else self.mode
+                    problems = config_guard.find_problems(self._load_config(), stop_mode)
+                    if problems:
+                        reason_text += " / 설정 값 오류: " + " / ".join(problems)
+                except Exception:
+                    pass
+                self.status_cache["reason_text"] = reason_text
                 self.status_cache["waiting_for_start"] = False
             status = self.status_cache
         if zombie_detail:
@@ -1428,7 +1439,8 @@ class VWAPBot:
             self._config_alert_at = now
             if usable is None:
                 action = ("매매할 종목을 알 수 없어 모든 판단을 멈췄습니다. 손절도 되지 않으니 "
-                          "보유 주식이 있으면 토스 앱에서 직접 확인하세요")
+                          "보유 주식이 있으면 토스 앱에서 직접 확인하세요. "
+                          "미체결 매수 주문도 토스 앱에서 확인하세요")
             else:
                 action = (f"새로 사지 않습니다. 보유 주식은 {'마지막 정상 설정' if self._last_good_config else '안전 기본값'}"
                           f"(손절 {usable[mode.lower() + '_x_percent']}%)으로 손절·매도를 계속합니다")

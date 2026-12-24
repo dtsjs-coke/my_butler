@@ -1,5 +1,9 @@
 import json
+import logging
 import os
+import shutil
+import tempfile
+from datetime import datetime
 from SRT.passenger import Adult, Child, Senior, Disability1To3, Disability4To6
 from SRT import SeatType
 from korail2 import AdultPassenger, ChildPassenger, SeniorPassenger, ReserveOption
@@ -42,6 +46,26 @@ DEFAULT_BATTERY_GUARD_CONFIG = {
     "last_action": None
 }
 
+_preserved_corrupt = set()  # 이미 사본을 남긴 손상 파일 (같은 내용을 읽을 때마다 사본이 쌓이지 않게)
+
+
+def _preserve_corrupt(file_path, error):
+    try:
+        stat = os.stat(file_path)
+        key = (file_path, stat.st_mtime_ns, stat.st_size)
+        if key in _preserved_corrupt:
+            return
+        copy_path = f"{file_path}.corrupt-{datetime.now():%Y%m%d-%H%M%S-%f}"
+        shutil.copyfile(file_path, copy_path)
+        _preserved_corrupt.add(key)
+        logging.getLogger(__name__).warning(
+            "%s 를 읽지 못해 기본값을 씁니다(%s). 사본: %s",
+            os.path.basename(file_path), type(error).__name__, os.path.basename(copy_path))
+    except OSError as e:
+        logging.getLogger(__name__).warning(
+            "%s 를 읽지 못했고 사본도 남기지 못했습니다(%s)", os.path.basename(file_path), type(e).__name__)
+
+
 def load_json(file_path, default_data):
     # ktx_stations.json, ktx_reservations.json 등 런타임 데이터 파일은 my_butler/data/ 아래 위치
     if not os.path.exists(file_path):
@@ -49,12 +73,20 @@ def load_json(file_path, default_data):
     try:
         with open(file_path, 'r', encoding='utf-8') as f:
             return json.load(f)
-    except:
+    except Exception as e:
+        _preserve_corrupt(file_path, e)
         return default_data
 
 def save_json(file_path, data):
-    with open(file_path, 'w', encoding='utf-8') as f:
-        json.dump(data, f, ensure_ascii=False, indent=4)
+    # 임시 파일에 다 쓴 뒤 교체 (쓰다가 끊겨도 기존 파일이 남음)
+    fd, tmp_path = tempfile.mkstemp(dir=os.path.dirname(file_path) or ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            json.dump(data, f, ensure_ascii=False, indent=4)
+        os.replace(tmp_path, file_path)
+    finally:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
 
 # --- Keywords ---
 def load_keywords():

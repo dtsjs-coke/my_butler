@@ -210,7 +210,7 @@ def api_get_status():
         v_bot = virtual_bots[v_mode]
         v_status = v_bot.get_status()
         v_trades = VwapConfigManager.load_trades(v_mode)
-        v_initial = float(config.get(f"{v_idx}_initial_balance", 10000000.0))
+        v_initial = config_guard.safe_number(config.get(f"{v_idx}_initial_balance", 10000000.0))
         
         v_cash = v_status["cash"]
         v_holdings = v_status["holdings"]
@@ -270,7 +270,7 @@ def api_get_status():
     # 2. 실제 자산 메트릭스 산출 (Toss API 실시간 연동)
     r_status = real_bot.get_status()
     r_trades = VwapConfigManager.load_trades("REAL")
-    r_initial = float(config.get("real_initial_balance", 10000000.0))
+    r_initial = config_guard.safe_number(config.get("real_initial_balance", 10000000.0))
     
     # API 자격증명 등록 여부 확인
     api_active = bool(config.get("toss_client_id") and config.get("toss_client_secret"))
@@ -382,6 +382,8 @@ def api_get_status():
     r_bot_realized_pnl = sum(float(t.get("pnl", 0.0)) for t in r_trades)
     r_bot_unrealized_pnl = 0.0
     bot_ticker = config.get("real_ticker", "AAPL")
+    if not isinstance(bot_ticker, str):
+        bot_ticker = ""
     
     bot_qty = 0.0
     bot_entry = 0.0
