@@ -9,6 +9,8 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 # A2A 엔진 초기화
 a2a_engine = A2AEngine(GEMINI_API_KEY)
 
+AI_NO_RESPONSE = "응답을 생성할 수 없습니다."
+
 async def analyze_intent(text, workspace_files=None, is_cli_mode=False):
     """사용자의 의도를 분석하여 행동을 결정하는 Router Agent"""
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{load_model_name()}:generateContent?key={GEMINI_API_KEY}"
@@ -74,4 +76,4 @@ async def ask_gemini(text, workspace_files=None):
             result = await response.json()
             if 'candidates' in result and result['candidates']:
                 return result['candidates'][0]['content']['parts'][0]['text']
-            return "응답을 생성할 수 없습니다."
+            return AI_NO_RESPONSE

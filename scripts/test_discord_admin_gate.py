@@ -232,10 +232,24 @@ def test_secrets():
     check("새 키 이름의 KEY=VALUE 가림", all("abc" not in m for m in masked), masked)
 
 
+def test_termux_env():
+    print("\n4-2. Termux 실행에 필요한 환경변수")
+    from utils.security import safe_subprocess_env
+    fake = {"LD_PRELOAD": "p", "ANDROID_ROOT": "r", "ANDROID_DATA": "d", "BACKUP_PASSPHRASE": "fake-backup-pass-123"}
+    with mock.patch.dict(os.environ, fake):
+        env = safe_subprocess_env()
+        masked = SecurityChecker.filter_sensitive_data("x fake-backup-pass-123 y")
+    check("LD_PRELOAD·ANDROID_ROOT·ANDROID_DATA 는 넘기고 백업 암호는 넘기지 않음",
+          all(env.get(k) == fake[k] for k in ("LD_PRELOAD", "ANDROID_ROOT", "ANDROID_DATA")) and "BACKUP_PASSPHRASE" not in env,
+          sorted(env))
+    check("백업 암호 값은 가림", "fake-backup-pass-123" not in masked, masked)
+
+
 def test_srt_off():
     print("\n5. SRT 중지")
     notice = bp.SRT_DISABLED_MESSAGE
     check("SRT_ENABLED = False", bp.SRT_ENABLED is False)
+    check("!help 에 SRT 는 미운영 표시", "현재 운영하지 않음" in say("SRT", "!help")[0])
     check("Discord !srt → 중지 안내", say("SRT", "!srt") == [notice] and say("SRT", "!srt", user_id=ADMIN) == [notice])
     with Spies({"intent": "TOOL", "tool_name": "SRT", "thought": "t"}):
         sent = say("CHAT", "기차 예약해줘", user_id=ADMIN)
@@ -245,6 +259,7 @@ def test_srt_off():
             mock.patch.object(bp.news_loop, "start"), mock.patch.object(bp.ktx_reservation_loop, "start"), \
             mock.patch.object(bp, "start_subscription_tasks"), mock.patch.object(bp, "start_battery_guard"), \
             mock.patch.object(bp, "start_car_alerts"), mock.patch.object(bp, "start_card_alerts"), \
+            mock.patch.object(bp, "start_backup_service"), \
             mock.patch.object(bp.threading, "Thread"), mock.patch.object(bp, "_tasks_started", False):
         asyncio.run(bp.on_ready())
     check("예약 루프를 시작하지 않음", srt_start.call_count == 0)
@@ -263,7 +278,7 @@ def test_srt_off():
 
 
 def main():
-    for fn in (test_non_admin, test_bots_and_unset, test_admin_and_second_layer, test_secrets, test_srt_off):
+    for fn in (test_non_admin, test_bots_and_unset, test_admin_and_second_layer, test_secrets, test_termux_env, test_srt_off):
         try:
             fn()
         except Exception:

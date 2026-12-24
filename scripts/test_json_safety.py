@@ -154,6 +154,52 @@ def test_config_json():
     check("없는 파일은 기본값", conf.load_json(os.path.join(TMP, "none.json"), {"a": 1}) == {"a": 1})
 
 
+def test_keyword_groups():
+    print("\n2-2. 키워드 그룹")
+    os.makedirs(os.path.join(TMP, "data"), exist_ok=True)
+    path = os.path.join(TMP, "data", "keyword_groups.json")
+    client = fa.app.test_client()
+    client.set_cookie("vwap_session", VwapCrypto.generate_session_token("admin"))
+    with mock.patch.object(fa, "PROJECT_ROOT", TMP):
+        r = client.post("/api/keyword_groups", json={"group_name": "G", "members": ["a"]})
+        check("저장·조회", r.status_code == 200 and client.get("/api/keyword_groups").get_json()["groups"] == {"G": ["a"]})
+        write(path, b'{"G": ["a"')
+        codes = [client.post("/api/keyword_groups", json={"group_name": "H", "members": []}).status_code,
+                 client.delete("/api/keyword_groups", json={"group_name": "G"}).status_code]
+        copies = [n for n in os.listdir(os.path.dirname(path)) if n.startswith("keyword_groups.json.corrupt-")]
+        check("손상 상태의 쓰기는 503, 파일 그대로, 사본 1개", codes == [503, 503] and read(path) == b'{"G": ["a"'
+              and len(copies) == 1, (codes, copies))
+
+
+def test_subscription_save():
+    print("\n2-3. 구독 저장")
+    import core.subscription.service as sub
+    path = os.path.join(TMP, "subscriptions.yaml")
+    sub.save_yaml(path, {"subscriptions": {"u": [
+        {"id": "1", "end_date": "2026-02-01", "notify_sent": [30, 7]},
+        {"id": "2", "end_date": "2026-02-01", "notify_sent": [30]}]}})
+    stale = [{"id": "1", "end_date": "2026-02-01", "notify_sent": ["30d"]},
+             {"id": "2", "end_date": "2027-02-01", "notify_sent": []},
+             {"id": "3", "end_date": "2026-02-01", "notify_sent": []}]
+    with mock.patch.object(fa, "SUBSCRIPTIONS_FILE", path), mock.patch.dict(os.environ, {"BUTLER_API_TOKEN": "t"}):
+        r = fa.app.test_client().post("/subscriptions/u", json=stale, headers={"X-Butler-Token": "t"})
+    saved = [i["notify_sent"] for i in sub.load_yaml(path)["subscriptions"]["u"]]
+    check("옛 notify_sent 는 서버 기록과 합치고, 만료일이 바뀌면 초기화 유지",
+          r.status_code == 200 and saved == [["30d", 7], [], []], saved)
+    check("알림 기록과 API 저장이 같은 잠금", fa.SUBSCRIPTIONS_LOCK is sub.SUBSCRIPTIONS_LOCK)
+
+
+def test_replace_and_ignore():
+    print("\n2-4. 빈 교체 거부 · git 제외")
+    lm.save_purchases([{"id": "keep"}])
+    status, body = lm.import_csv("일자,술이름,가격\n".encode("utf-8"), False, "replace")
+    check("정상 행 0건 replace 거부", status == 400 and body["reason"] == "no_valid_rows"
+          and lm.load_purchases() == [{"id": "keep"}], body)
+    with open(os.path.join(PROJECT_ROOT, ".gitignore"), encoding="utf-8") as f:
+        lines = f.read().splitlines()
+    check(".gitignore 항목", all(x in lines for x in ("*.corrupt-*", "data/*.tmp", "*.bkp")))
+
+
 def test_sync_excludes():
     print("\n3. 동기화 제외")
     with open(SYNC_FILE, encoding="utf-8") as f:
@@ -163,7 +209,8 @@ def test_sync_excludes():
 
 
 def main():
-    for fn in (test_liquor, test_config_json, test_sync_excludes):
+    for fn in (test_liquor, test_config_json, test_keyword_groups, test_subscription_save,
+               test_replace_and_ignore, test_sync_excludes):
         try:
             fn()
         except Exception:

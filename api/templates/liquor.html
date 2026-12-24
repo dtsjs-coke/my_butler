@@ -241,7 +241,47 @@
         </div>
     </details>
 
-    <!-- 6. CSV 가져오기 패널 -->
+    <!-- 6. Google 시트 가져오기 패널 -->
+    <details id="sheet-panel" class="bg-white dark:bg-dark-sidebar rounded-2xl border border-gray-200 dark:border-dark-border shadow-sm overflow-hidden group">
+        <summary class="p-6 cursor-pointer list-none flex items-center justify-between">
+            <h3 class="text-lg font-bold flex items-center gap-2">
+                <i data-lucide="sheet" class="w-5 h-5 text-green-500"></i>
+                Google 시트에서 가져오기
+            </h3>
+            <i data-lucide="chevron-down" class="w-5 h-5 text-gray-400 transition-transform group-open:rotate-180"></i>
+        </summary>
+        <div class="px-6 pb-6 space-y-4 border-t border-gray-100 dark:border-dark-border/50 pt-5">
+            <p class="text-xs text-gray-500 dark:text-gray-400">
+                시트를 <b>공유 → 링크가 있는 모든 사용자 → 뷰어</b>로 바꾼 뒤 주소를 저장합니다.
+                가져오면 지금 목록이 시트 내용으로 <b>전체 교체</b>되며, 먼저 미리보기로 확인합니다.
+            </p>
+            <div id="sheet-login" class="hidden">
+                <button onclick="loadSheetConfig()" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold rounded-xl">관리자 로그인</button>
+            </div>
+            <div id="sheet-url-form" class="hidden flex flex-col md:flex-row gap-3">
+                <input type="url" id="sheet-url-input" placeholder="https://docs.google.com/spreadsheets/d/..." autocomplete="off" class="flex-1 px-4 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm focus:ring-2 focus:ring-green-500 outline-none">
+                <button onclick="saveSheetUrl()" class="px-4 py-2 bg-green-600 hover:bg-green-700 text-white text-sm font-bold rounded-xl">주소 저장</button>
+            </div>
+            <div id="sheet-ready" class="hidden flex flex-wrap items-center gap-3">
+                <button id="sheet-preview-btn" onclick="previewSheetImport()" class="px-4 py-2 bg-green-600 hover:bg-green-700 text-white text-sm font-bold rounded-xl disabled:opacity-50">지금 가져오기</button>
+                <span class="text-xs text-gray-500 dark:text-gray-400">마지막으로 가져온 시각: <span id="sheet-last">-</span></span>
+                <button onclick="showSheetUrlForm()" class="text-xs underline text-gray-500">주소 바꾸기</button>
+            </div>
+            <div id="sheet-undo" class="hidden">
+                <button id="sheet-undo-btn" onclick="undoLastReplace()" class="text-xs underline text-gray-500 disabled:opacity-50">마지막 교체 전으로 되돌리기</button>
+            </div>
+            <div id="sheet-preview" class="hidden space-y-3">
+                <p class="text-sm">시트에서 읽은 <b id="sheet-parsed">0</b>건 · 추가될 <b id="sheet-added">0</b>건 · 사라질 <b id="sheet-removed-count" class="text-red-500">0</b>건 (오류 행 <b id="sheet-error-count">0</b>건)</p>
+                <div id="sheet-overwritten-list" class="text-xs text-amber-700 dark:text-amber-300 space-y-1"></div>
+                <div id="sheet-shrink" class="hidden bg-red-50 dark:bg-red-900/20 border-2 border-red-400 text-red-700 dark:text-red-300 text-sm font-bold px-4 py-3 rounded-xl"></div>
+                <div id="sheet-removed-list" class="text-xs text-gray-600 dark:text-gray-300 space-y-1"></div>
+                <div id="sheet-errors-list" class="text-xs text-red-600 dark:text-red-300 space-y-1 max-h-40 overflow-y-auto"></div>
+                <button id="sheet-execute-btn" onclick="executeSheetImport()" class="w-full px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold rounded-xl disabled:opacity-50">이 결과로 가져오기 실행</button>
+            </div>
+        </div>
+    </details>
+
+    <!-- 7. CSV 가져오기 패널 -->
     <details class="bg-white dark:bg-dark-sidebar rounded-2xl border border-gray-200 dark:border-dark-border shadow-sm overflow-hidden group">
         <summary class="p-6 cursor-pointer list-none flex items-center justify-between">
             <h3 class="text-lg font-bold flex items-center gap-2">
@@ -283,6 +323,8 @@
                         <p class="text-lg font-extrabold" id="csv-stat-total-after">0</p>
                     </div>
                 </div>
+
+                <div id="csv-overwritten-list" class="text-xs text-amber-700 dark:text-amber-300 space-y-1"></div>
 
                 <div id="csv-warnings-wrap" class="hidden">
                     <h4 class="text-xs font-bold text-amber-500 uppercase tracking-widest mb-2">경고 (가져오기는 계속 진행됩니다)</h4>
@@ -1423,7 +1465,7 @@
             });
             const data = await res.json();
             if (data.status !== 'success') {
-                alert('미리보기 실패: ' + (data.reason || '알 수 없는 오류') + (data.missing ? ` (누락된 컬럼: ${data.missing.join(', ')})` : ''));
+                alert('미리보기 실패: ' + (data.message || data.reason || '알 수 없는 오류') + (data.missing ? ` (누락된 컬럼: ${data.missing.join(', ')})` : ''));
                 lastCsvPreviewOk = false;
                 return;
             }
@@ -1441,6 +1483,7 @@
         document.getElementById('csv-stat-parsed').textContent = data.parsed ?? 0;
         document.getElementById('csv-stat-errors').textContent = (data.errors || []).length;
         document.getElementById('csv-stat-total-after').textContent = data.total_after ?? '-';
+        document.getElementById('csv-overwritten-list').innerHTML = overwrittenHtml(data);
 
         const warnWrap = document.getElementById('csv-warnings-wrap');
         const warnList = document.getElementById('csv-warnings-list');
@@ -1491,7 +1534,7 @@
                 '전체 교체 확인',
                 `<p class="text-sm text-gray-600 dark:text-gray-300">
                     <b>replace 모드</b>가 선택되어 있습니다. 실행하면 기존 <b>${currentCount}건이 모두 지워지고</b> CSV 내용으로 교체됩니다.
-                    (실행 전 서버에서 <code class="px-1 py-0.5 bg-gray-100 dark:bg-dark-card rounded">liquor_purchases.bak.json</code>으로 1회 백업합니다.)
+                    (실행 전 지금 목록을 서버에 따로 남깁니다. 최근 5번까지 보관하며, "Google 시트에서 가져오기" 칸의 "마지막 교체 전으로 되돌리기"로 되돌릴 수 있습니다.)
                 </p>`,
                 `
                     <button onclick="closeModal()" class="px-4 py-2 text-sm font-medium text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors">취소</button>
@@ -1522,13 +1565,154 @@
                 lastCsvPreviewOk = false;
                 lastCsvFile = null;
                 await loadPurchases();
+                if (document.getElementById('sheet-panel').open) await refreshUndo();
             } else {
-                alert('가져오기 실패: ' + (data.reason || '알 수 없는 오류'));
+                alert('가져오기 실패: ' + (data.message || data.reason || '알 수 없는 오류'));
             }
         } catch (e) {
             if (e instanceof AuthCancelledError) return; // 사용자가 관리자 인증을 취소함 - 조용히 중단
             alert('서버 연결에 실패했습니다. 백엔드 구현 상태를 확인해주세요.');
         }
+    }
+
+    // ============================================================
+    // 8-2. Google 시트 가져오기 (미리보기 -> 실행)
+    // ============================================================
+    let sheetShrink = false;
+    let sheetHashes = {};   // 미리보기가 준 시트·목록 해시 (실행할 때 그대로 보냄)
+
+    // 전체 교체 때 앱에서 넣은 값이 바뀌는 기록 안내
+    function overwrittenHtml(data) {
+        const items = data.overwritten || [];
+        if (!items.length) return '';
+        const more = data.overwritten_count - items.length;
+        return `<p class="font-bold">앱에만 있던 값이 바뀌는 기록 ${data.overwritten_count}건</p>` +
+            items.map(r => `<p>· ${escapeHtml(r.date)} · ${escapeHtml(r.name_raw)} · ${escapeHtml(r.fields.join(', '))}</p>`).join('') +
+            (more > 0 ? `<p>… 외 ${more}건</p>` : '');
+    }
+
+    async function refreshUndo() {
+        const data = await sheetPost('/undo_replace', { dry_run: true });
+        toggleSheet('sheet-undo', !!(data && data.available));
+    }
+
+    async function undoLastReplace() {
+        const info = await sheetPost('/undo_replace', { dry_run: true });
+        if (!info || !info.available) return;
+        if (!confirm(`${info.snapshot_at}에 남긴 목록으로 되돌립니다.\n지금 ${info.current_count}건 → 되돌린 뒤 ${info.restored_count}건\n진행할까요?`)) return;
+        const button = document.getElementById('sheet-undo-btn');
+        button.disabled = true;
+        const data = await sheetPost('/undo_replace', { dry_run: false });
+        button.disabled = false;
+        if (!data) return;
+        alert(`되돌렸습니다: ${data.restored_count}건`);
+        toggleSheet('sheet-preview', false);
+        await loadPurchases();
+        await refreshUndo();
+    }
+
+    // 관리자 API 호출 공통. 로그인 취소는 null, 실패는 알림 후 null.
+    async function sheetRequest(path, options) {
+        try {
+            const res = await authedFetch(LIQUOR_API + path, options);
+            const data = await res.json();
+            if (data.status !== 'success') {
+                alert(data.message || data.reason || '알 수 없는 오류');
+                return null;
+            }
+            return data;
+        } catch (e) {
+            if (!(e instanceof AuthCancelledError)) alert('서버 연결에 실패했습니다.');
+            return null;
+        }
+    }
+
+    function sheetPost(path, body) {
+        return sheetRequest(path, { method: 'POST', headers: apiHeadersJson(), body: JSON.stringify(body) });
+    }
+
+    function toggleSheet(id, visible) {
+        document.getElementById(id).classList.toggle('hidden', !visible);
+    }
+
+    function renderSheetConfig(data) {
+        toggleSheet('sheet-login', false);
+        toggleSheet('sheet-url-form', !data.configured);
+        toggleSheet('sheet-ready', data.configured);
+        toggleSheet('sheet-preview', false);
+        document.getElementById('sheet-last').textContent = data.last_imported_at || '아직 없음';
+    }
+
+    function showSheetUrlForm() {
+        toggleSheet('sheet-url-form', true);
+        toggleSheet('sheet-preview', false);
+    }
+
+    async function loadSheetConfig() {
+        const data = await sheetRequest('/sheet', { method: 'GET' });
+        if (data) {
+            renderSheetConfig(data);
+            await refreshUndo();
+        } else {
+            toggleSheet('sheet-login', true);
+        }
+    }
+
+    async function saveSheetUrl() {
+        const url = document.getElementById('sheet-url-input').value.trim();
+        if (!url) { alert('시트 주소를 붙여넣어 주세요.'); return; }
+        const data = await sheetPost('/sheet', { url });
+        if (data) {
+            document.getElementById('sheet-url-input').value = '';
+            renderSheetConfig(data);
+        }
+    }
+
+    async function previewSheetImport() {
+        const button = document.getElementById('sheet-preview-btn');
+        button.disabled = true;
+        toggleSheet('sheet-preview', false);
+        const data = await sheetPost('/import_sheet', { dry_run: true });
+        button.disabled = false;
+        if (!data) return;
+
+        sheetShrink = !!data.shrink;
+        sheetHashes = { sha256: data.sha256, list_sha256: data.list_sha256 };
+        document.getElementById('sheet-overwritten-list').innerHTML = overwrittenHtml(data);
+        document.getElementById('sheet-parsed').textContent = data.parsed;
+        document.getElementById('sheet-added').textContent = data.added_count;
+        document.getElementById('sheet-removed-count').textContent = data.removed_count;
+        document.getElementById('sheet-error-count').textContent = (data.errors || []).length;
+
+        toggleSheet('sheet-shrink', sheetShrink);
+        document.getElementById('sheet-shrink').textContent =
+            `⚠️ 경고: 기록이 ${data.existing_count}건에서 ${data.parsed}건으로 크게 줄어듭니다. 시트가 맞는지 꼭 확인해 주세요.`;
+
+        const removed = data.removed || [];
+        const more = data.removed_count - removed.length;
+        document.getElementById('sheet-removed-list').innerHTML = removed.length === 0 ? '' :
+            '<p class="font-bold">사라질 기록</p>' +
+            removed.map(r => `<p>· ${escapeHtml(r.date)} · ${escapeHtml(r.name_raw)} · ${(Number(r.price_krw) || 0).toLocaleString()}원</p>`).join('') +
+            (more > 0 ? `<p>… 외 ${more}건</p>` : '');
+        document.getElementById('sheet-errors-list').innerHTML = (data.errors || [])
+            .map(err => `<p>· ${err.row}행 ${escapeHtml(err.column)}: ${escapeHtml(err.reason)}</p>`).join('');
+        toggleSheet('sheet-preview', true);
+    }
+
+    async function executeSheetImport() {
+        if (sheetShrink && !confirm('기록이 크게 줄어듭니다. 그래도 전체 교체할까요?')) return;
+        if (!sheetShrink && !confirm('지금 목록을 시트 내용으로 전체 교체할까요?')) return;
+        const button = document.getElementById('sheet-execute-btn');
+        button.disabled = true;
+        const data = await sheetPost('/import_sheet', { dry_run: false, confirm_shrink: sheetShrink, ...sheetHashes });
+        button.disabled = false;
+        if (!data) {
+            toggleSheet('sheet-preview', false);  // 다시 미리보기부터
+            return;
+        }
+        alert(`가져오기 완료: ${data.imported}건 저장`);
+        await loadSheetConfig();
+        await loadPurchases();
     }
 
     // ============================================================
@@ -1997,6 +2181,9 @@
         document.querySelector('.chart-tab-btn[data-chart-tab="priceTrend"]').classList.add('active');
         document.querySelector('.price-mode-btn[data-price-mode="bottle"]').classList.add('active');
         document.querySelector('.spend-granularity-btn[data-spend-granularity="month"]').classList.add('active');
+        document.getElementById('sheet-panel').addEventListener('toggle', (e) => {
+            if (e.target.open) loadSheetConfig();
+        });
         loadPurchases();
     });
 </script>

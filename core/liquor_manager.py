@@ -14,8 +14,10 @@ import io
 import json
 import uuid
 import shutil
+import hashlib
 import functools
 import threading
+from collections import Counter, deque
 from datetime import datetime
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -44,12 +46,13 @@ def _locked(func):
 # 로드 / 저장 (원자적 쓰기 + 락 — 설계 문서 2-4)
 # ---------------------------------------------------------------------------
 
-def _read_data() -> dict:
+def _read_data(path=None) -> dict:
     """파일 내용 전체. 파일이 없으면 {}, 있는데 읽지 못하거나 모양이 다르면 LiquorFileError."""
-    if not os.path.exists(LIQUOR_FILE):
+    path = path or LIQUOR_FILE
+    if not os.path.exists(path):
         return {}
     try:
-        with open(LIQUOR_FILE, "r", encoding="utf-8") as f:
+        with open(path, "r", encoding="utf-8") as f:
             data = json.load(f)
         if not isinstance(data, dict):
             raise ValueError("객체가 아님")
@@ -114,7 +117,7 @@ def dismiss_merge_suggestion(key_a: str, key_b: str) -> None:
 
 
 def backup_purchases() -> None:
-    """지금 파일을 백업 파일로 복사 (저장 직전, replace 가져오기 직전)."""
+    """지금 파일을 백업 파일로 복사 (저장 직전)."""
     if not os.path.exists(LIQUOR_FILE):
         return
     try:
@@ -122,6 +125,97 @@ def backup_purchases() -> None:
         os.replace(BACKUP_FILE + ".tmp", BACKUP_FILE)
     except OSError as e:
         print(f"[Liquor Backup Error] {e}")
+
+
+# ---------------------------------------------------------------------------
+# 전체 교체 직전 사본 · 되돌리기
+# ---------------------------------------------------------------------------
+
+SNAPSHOT_KEEP = 5
+_SNAPSHOT_RE = re.compile(r"^liquor_purchases\.before_replace_(\d{8}_\d{6})(?:_(\d+))?\.json$")
+SNAPSHOT_FAILED_MESSAGE = "지금 목록의 사본을 만들지 못해 바꾸지 않았습니다. 저장 공간을 확인해 주세요."
+
+
+def _list_snapshots() -> list:
+    """(시각 문자열, 순번, 경로) 목록. 오래된 것부터."""
+    folder = os.path.dirname(LIQUOR_FILE)
+    try:
+        names = os.listdir(folder)
+    except FileNotFoundError:
+        return []
+    found = []
+    for name in names:
+        match = _SNAPSHOT_RE.match(name)
+        if match:
+            found.append((match.group(1), int(match.group(2) or 0), os.path.join(folder, name)))
+    return sorted(found)
+
+
+def _save_snapshot() -> None:
+    """지금 파일을 시각이 붙은 이름으로 남깁니다. 실패하면 OSError."""
+    if not os.path.exists(LIQUOR_FILE):
+        return
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    same = [number for when, number, _ in _list_snapshots() if when == stamp]
+    suffix = f"_{max(same) + 1}" if same else ""  # 같은 초에 또 남길 때
+    path = os.path.join(os.path.dirname(LIQUOR_FILE), f"liquor_purchases.before_replace_{stamp}{suffix}.json")
+    shutil.copyfile(LIQUOR_FILE, path + ".tmp")
+    os.replace(path + ".tmp", path)
+    for _, _, old in _list_snapshots()[:-SNAPSHOT_KEEP]:
+        try:
+            os.remove(old)
+        except OSError as e:
+            print(f"[Liquor Snapshot Error] {type(e).__name__}")
+
+
+def _snapshot_failed():
+    return 500, {"status": "failed", "reason": "backup_failed", "message": SNAPSHOT_FAILED_MESSAGE}
+
+
+def _move_corrupt_file() -> None:
+    """손상 파일은 지우지 않고 다른 이름으로 보관."""
+    os.replace(LIQUOR_FILE, f"{LIQUOR_FILE}.corrupt-{datetime.now():%Y%m%d-%H%M%S-%f}")
+
+
+@_locked
+def undo_replace(dry_run: bool = True):
+    """가장 최근 '교체 직전 사본'으로 되돌립니다. 반환: (http_status, response_dict)."""
+    snapshots = _list_snapshots()
+    if not snapshots:
+        if dry_run:
+            return 200, {"status": "success", "dry_run": True, "available": False}
+        message = "되돌릴 사본이 없습니다."
+        return 404, {"status": "failed", "reason": "no_snapshot", "message": message}
+    stamp, _, path = snapshots[-1]
+    snapshot = _read_data(path)
+    records = snapshot.get("liquor_purchases") or []
+    corrupted = False
+    try:
+        current = load_purchases()
+    except LiquorFileError:
+        current, corrupted = [], True
+    body = {
+        "status": "success",
+        "dry_run": dry_run,
+        "available": True,
+        "snapshot_at": datetime.strptime(stamp, "%Y%m%d_%H%M%S").strftime("%Y-%m-%d %H:%M:%S"),
+        "current_count": len(current),
+        "restored_count": len(records),
+    }
+    if dry_run:
+        return 200, body
+    pairs = None  # 지금 파일의 '병합 안 함' 목록은 그대로 둠
+    try:
+        if corrupted:
+            _move_corrupt_file()
+            pairs = snapshot.get("dismissed_merge_pairs") or []
+        else:
+            _save_snapshot()  # 되돌리기 전 목록도 남겨 다시 되돌릴 수 있게
+    except OSError as e:
+        print(f"[Liquor Snapshot Error] {type(e).__name__}")
+        return _snapshot_failed()
+    save_purchases(records, pairs)
+    return 200, body
 
 
 def list_purchases_sorted() -> list:
@@ -512,11 +606,100 @@ def _decode_csv_bytes(file_bytes: bytes):
     return None
 
 
+SHRINK_RATIO = 0.7  # 새 건수가 기존의 이 비율 미만이면 "크게 줄어듦"
+REMOVED_PREVIEW_LIMIT = 20
+
+
+def _row_key(r: dict):
+    return (r.get("date"), r.get("name_raw"), r.get("price_krw"))
+
+
+def _diff_records(existing: list, incoming: list) -> dict:
+    """날짜·이름·가격 기준으로 추가·삭제될 건수를 계산한다."""
+    remaining = Counter(_row_key(r) for r in incoming)
+    removed = []
+    for r in existing:
+        key = _row_key(r)
+        if remaining[key] > 0:
+            remaining[key] -= 1
+        else:
+            removed.append({"date": key[0], "name_raw": key[1], "price_krw": key[2]})
+    return {
+        "existing_count": len(existing),
+        "added_count": sum(remaining.values()),
+        "removed_count": len(removed),
+        "removed": removed[:REMOVED_PREVIEW_LIMIT],
+        "shrink": len(incoming) < len(existing) * SHRINK_RATIO,
+    }
+
+
+# 전체 교체 때 시트 값으로 바뀔 수 있는 항목 (화면에 보여 줄 이름)
+_SHEET_FIELD_NAMES = {
+    "store": "구매장소", "category": "주종", "volume_ml": "용량", "promo": "상품·행사",
+    "fx_amount": "외화 금액", "fx_currency": "외화 통화", "fx_rate": "당시환율", "note": "비고",
+    "opened_date": "개봉일", "emptied_date": "비운 날짜", "moved_date": "병 옮긴 날", "cask": "캐스크",
+    "region": "나라/지역", "classification1": "분류1", "classification2": "분류2",
+}
+
+
+def _overwritten_fields(old: dict, new: dict) -> list:
+    """앱에 값이 있었는데 새 행에서 달라지는 항목의 이름."""
+    names = []
+    for field, label in _SHEET_FIELD_NAMES.items():
+        before, after = old.get(field), new.get(field)
+        before = before.strip() if isinstance(before, str) else before
+        if before not in (None, "") and before != after:
+            names.append(label)
+    return names
+
+
+def _list_hash(records: list) -> str:
+    text = json.dumps(records, ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()
+
+
+def _carry_over(existing: list, incoming: list) -> list:
+    """전체 교체 때 앱에서만 관리하는 값을 새 행에 옮긴다. 반환: 앱 값이 바뀌는 기록 목록."""
+    # 같은 원문 이름의 product_key 가 하나뿐일 때만 짝이 없는 행에 물려줌
+    keys = {}
+    for r in existing:
+        name, key = r.get("name_raw"), r.get("product_key")
+        if name and key:
+            keys.setdefault(name, set()).add(key)
+    # 날짜·이름·가격이 같은 행끼리 순서대로 하나씩 짝지음
+    same_rows = {}
+    for r in existing:
+        same_rows.setdefault(_row_key(r), deque()).append(r)
+    overwritten = []
+    for record in incoming:
+        matches = same_rows.get(_row_key(record))
+        old = matches.popleft() if matches else None
+        if old:
+            if old.get("id"):
+                record["id"] = old["id"]
+            record["approx_fields"] = list(old.get("approx_fields") or [])
+            record["product_key"] = old.get("product_key") or record["product_key"]
+            fields = _overwritten_fields(old, record)
+            if fields:
+                overwritten.append({"date": record["date"], "name_raw": record["name_raw"], "fields": fields})
+        else:
+            candidates = keys.get(record["name_raw"], set())
+            if len(candidates) == 1:
+                record["product_key"] = next(iter(candidates))
+    return overwritten
+
+
 @_locked
-def import_csv(file_bytes: bytes, dry_run: bool, mode: str):
+def import_csv(file_bytes: bytes, dry_run: bool, mode: str,
+               require_shrink_confirm: bool = False, confirm_shrink: bool = False,
+               expected_list_sha256: str = None):
     """CSV 가져오기. 반환: (http_status, response_dict).
 
     dry_run=True면 저장하지 않고 미리보기만 계산한다(설계 문서 4-7).
+    replace 는 정상 행이 0건이면 거부하고, 합친 이름·대략 표시·id 를 이어받는다.
+    replace 직전 목록은 사본으로 남기며, 사본을 못 만들면 저장하지 않는다.
+    expected_list_sha256: 미리보기 때의 목록과 다르면 저장하지 않는다(409).
+    require_shrink_confirm(시트 가져오기): 건수가 크게 줄면 confirm_shrink 없이는 저장하지 않는다.
     """
     mode = mode if mode in ("append", "replace") else "append"
 
@@ -651,16 +834,37 @@ def import_csv(file_bytes: bytes, dry_run: bool, mode: str):
 
     parsed = len(to_import)
 
+    diff = {}
+    if mode == "replace":
+        if not parsed:
+            message = "가져올 수 있는 행이 하나도 없어 전체 교체를 하지 않았습니다. 내용을 확인해 주세요."
+            return 400, {"status": "failed", "reason": "no_valid_rows", "message": message, "errors": errors}
+        list_sha256 = _list_hash(existing_records)
+        if not dry_run and expected_list_sha256 is not None and expected_list_sha256 != list_sha256:
+            message = "미리보기 뒤에 Butler 목록이 바뀌었습니다. 다시 미리보기 해 주세요."
+            return 409, {"status": "failed", "reason": "list_changed", "message": message}
+        diff = _diff_records(existing_records, to_import)
+        overwritten = _carry_over(existing_records, to_import)
+        diff.update(list_sha256=list_sha256, overwritten_count=len(overwritten),
+                    overwritten=overwritten[:REMOVED_PREVIEW_LIMIT])
+        if not dry_run and require_shrink_confirm and diff["shrink"] and not confirm_shrink:
+            message = "기록이 크게 줄어듭니다. 미리보기의 경고를 확인하고 다시 실행해 주세요."
+            return 409, {"status": "failed", "reason": "shrink_not_confirmed", "message": message, **diff}
+
     if dry_run:
         base_count = len(existing_records) if mode == "append" else 0
         imported = 0
         total_after = base_count + parsed
     else:
         if mode == "replace":
-            if corrupted:  # 손상 파일은 지우지 않고 다른 이름으로 보관
-                os.replace(LIQUOR_FILE, f"{LIQUOR_FILE}.corrupt-{datetime.now():%Y%m%d-%H%M%S-%f}")
+            if corrupted:
+                _move_corrupt_file()
             else:
-                backup_purchases()
+                try:
+                    _save_snapshot()
+                except OSError as e:
+                    print(f"[Liquor Snapshot Error] {type(e).__name__}")
+                    return _snapshot_failed()
             base_records = []
         else:
             base_records = existing_records
@@ -680,4 +884,5 @@ def import_csv(file_bytes: bytes, dry_run: bool, mode: str):
         "errors": errors,
         "warnings": warnings,
         "preview": to_import[:5],
+        **diff,
     }

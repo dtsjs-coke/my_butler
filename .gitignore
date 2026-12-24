@@ -43,6 +43,12 @@ __pycache__/
 # 기타 임시 파일
 *.tmp
 *.swp
+*.corrupt-*
+data/*.tmp
+*.bkp
+
+# Apps Script 설정 파일은 커밋 대상 (위의 *.json 예외)
+!docs/backup/apps_script/appsscript.json
 
 # DB
 *.yaml

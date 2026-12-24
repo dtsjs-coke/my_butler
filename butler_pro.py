@@ -34,6 +34,7 @@ from core.subscription.manager import start_subscription_tasks
 from core.smartthings.battery_guard import start_battery_guard
 from core.car_alerts import start_car_alerts
 from core.card_alerts import start_card_alerts
+from core.backup_service import start_backup_service
 from api.flask_app import run_flask
 from utils.system_status import get_system_status_embed, get_battery_short_report
 from utils.security import safe_subprocess_env
@@ -92,6 +93,9 @@ async def on_ready():
         # 카드 만료 알림 (CARD_CHANNEL_ID=0 이면 꺼짐, 기본은 자동차점검 채널 공유). 설계: docs/card_manager_design.md 12장
         start_card_alerts(client)
 
+        # 매일 04:00 Google Drive 암호화 백업 (별도 스레드). 설정: docs/backup_guide.md
+        start_backup_service(client)
+
         # Flask 서버 별도 쓰레드 실행
         threading.Thread(target=run_flask, args=(client,), daemon=True).start()
         _tasks_started = True
@@ -146,8 +150,9 @@ async def on_message(message):
             await message.channel.send(ADMIN_ONLY_MESSAGE)
             return
         if content == "!help":
-            help_text = """🚆 **기차 예약 채널 도움말**
-- `!srt`: SRT 예약 메뉴
+            srt_menu = "SRT 예약 메뉴" if SRT_ENABLED else "SRT 예약 (현재 운영하지 않음)"
+            help_text = f"""🚆 **기차 예약 채널 도움말**
+- `!srt`: {srt_menu}
 - `!ktx`: KTX 메인 예약 메뉴
 - `!역 리스트`: 설정된 SRT 역 목록
 - `!역 추가 [역명]`, `!역 삭제 [역명]`

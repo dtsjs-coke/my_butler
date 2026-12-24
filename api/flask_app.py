@@ -10,11 +10,13 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 load_dotenv(os.path.join(PROJECT_ROOT, ".env"))
 
 from core.news_service import load_news
-from core import liquor_manager
-from core.subscription.service import load_yaml, save_yaml, SUBSCRIPTIONS_FILE, USERS_FILE
+from core import liquor_manager, liquor_sheet, backup_service
+from core.subscription.service import (
+    load_yaml, save_yaml, merge_notify_sent, SUBSCRIPTIONS_FILE, USERS_FILE, SUBSCRIPTIONS_LOCK
+)
 from utils.system_status import get_system_status_data, get_system_status_history
 from config.config_manager import (
-    load_keywords, load_stations,
+    load_keywords, load_stations, load_json, save_json,
     save_queue, serialize_queue
 )
 from core.srt.service import reservation_queue
@@ -129,6 +131,7 @@ def api_srt_reserve():
     return jsonify({"status": "success"}), 200
 
 from datetime import datetime, timedelta
+import threading
 
 @app.route('/news')
 def news_page():
@@ -137,16 +140,13 @@ def news_page():
     
     # 키워드 그룹 설정 로드
     groups = {}
-    group_file = os.path.join(PROJECT_ROOT, "data", "keyword_groups.json")
-    if os.path.exists(group_file) and os.path.getsize(group_file) > 0:
-        try:
-            with open(group_file, 'r', encoding='utf-8') as f:
-                raw_groups = json.load(f)
-                # 역방향 매핑 (아이온큐 -> ionq)
-                for group_name, members in raw_groups.items():
-                    for m in members:
-                        groups[m.lower()] = group_name
-        except: pass
+    try:
+        # 역방향 매핑 (아이온큐 -> ionq)
+        for group_name, members in (_load_keyword_groups(_keyword_group_file()) or {}).items():
+            for m in members:
+                groups[m.lower()] = group_name
+    except (AttributeError, TypeError):
+        pass
 
     # 최신순 정렬
     news.sort(key=lambda x: x.get('pub_date', x.get('date', '')), reverse=True)
@@ -171,57 +171,48 @@ def news_page():
 
     return render_template('news.html', categorized_news=categorized_news, now=datetime.now())
 
+_keyword_group_lock = threading.Lock()
+KEYWORD_GROUP_ERROR = "키워드 그룹 파일이 손상되어 저장할 수 없습니다. 파일을 확인해 주세요."
+
+def _keyword_group_file():
+    return os.path.join(PROJECT_ROOT, "data", "keyword_groups.json")
+
 def _load_keyword_groups(group_file):
+    """없거나 빈 파일은 {}, 손상이면 None (load_json 이 손상 사본을 남깁니다)."""
     if not os.path.exists(group_file) or os.path.getsize(group_file) == 0:
         return {}
-    try:
-        with open(group_file, 'r', encoding='utf-8') as f:
-            return json.load(f)
-    except:
-        return {}
+    groups = load_json(group_file, None)
+    return groups if isinstance(groups, dict) else None
 
 @app.route('/api/keyword_groups', methods=['GET'])
 def get_keyword_groups():
     """공개: 뉴스 페이지(공개)의 그룹 필터가 쓴다. 수정(POST/DELETE)은 세션 또는 토큰 필요(ADR-0011)."""
-    group_file = os.path.join(PROJECT_ROOT, "data", "keyword_groups.json")
-    return jsonify({"status": "success", "groups": _load_keyword_groups(group_file)})
+    return jsonify({"status": "success", "groups": _load_keyword_groups(_keyword_group_file()) or {}})
 
 @app.route('/api/keyword_groups', methods=['POST', 'DELETE'])
 @session_or_token
 def manage_keyword_groups():
-    group_file = os.path.join(PROJECT_ROOT, "data", "keyword_groups.json")
-
-    def load_groups():
-        return _load_keyword_groups(group_file)
-
+    group_file = _keyword_group_file()
     data = request.get_json()
-    groups = load_groups()
+    group_name = data.get('group_name')
+    if request.method == 'POST' and not group_name:
+        return jsonify({"status": "failed", "reason": "empty_group_name"}), 400
 
-    if request.method == 'POST':
-        group_name = data.get('group_name')
-        members = data.get('members', [])
-        if not group_name:
-            return jsonify({"status": "failed", "reason": "empty_group_name"}), 400
-        
-        groups[group_name] = members
-        try:
-            with open(group_file, 'w', encoding='utf-8') as f:
-                json.dump(groups, f, ensure_ascii=False, indent=4)
-            return jsonify({"status": "success"}), 200
-        except:
-            return jsonify({"status": "failed", "reason": "save_error"}), 500
-
-    elif request.method == 'DELETE':
-        group_name = data.get('group_name')
-        if group_name in groups:
+    with _keyword_group_lock:
+        groups = _load_keyword_groups(group_file)
+        if groups is None:
+            return jsonify({"status": "failed", "reason": "file_corrupted", "message": KEYWORD_GROUP_ERROR}), 503
+        if request.method == 'POST':
+            groups[group_name] = data.get('members', [])
+        elif group_name in groups:
             del groups[group_name]
-            try:
-                with open(group_file, 'w', encoding='utf-8') as f:
-                    json.dump(groups, f, ensure_ascii=False, indent=4)
-                return jsonify({"status": "success"}), 200
-            except:
-                return jsonify({"status": "failed", "reason": "save_error"}), 500
-        return jsonify({"status": "failed", "reason": "not_found"}), 404
+        else:
+            return jsonify({"status": "failed", "reason": "not_found"}), 404
+        try:
+            save_json(group_file, groups)
+        except OSError:
+            return jsonify({"status": "failed", "reason": "save_error"}), 500
+    return jsonify({"status": "success"}), 200
 
 SYSTEM_STATUS_SLOW_MS = 1000
 
@@ -624,6 +615,56 @@ def import_liquor_purchases():
     status_code, body = liquor_manager.import_csv(file_bytes, dry_run, mode)
     return jsonify(body), status_code
 
+# ---------------------------------------------------------------------------
+# Google 시트 가져오기 · Drive 백업 (ADR-0019) — 전부 admin 세션 전용
+# ---------------------------------------------------------------------------
+@app.route('/api/liquor_purchases/sheet', methods=['GET', 'POST'])
+@admin_required
+def liquor_sheet_config():
+    if request.method == 'POST':
+        data = request.get_json(silent=True) or {}
+        try:
+            liquor_sheet.save_url(data.get('url'))
+        except liquor_sheet.SheetError as e:
+            return jsonify({"status": "failed", "reason": str(e), "message": str(e)}), e.status
+    return jsonify({"status": "success", **liquor_sheet.public_config()}), 200
+
+@app.route('/api/liquor_purchases/import_sheet', methods=['POST'])
+@admin_required
+def import_liquor_sheet():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"status": "failed", "reason": "invalid_body"}), 400
+    try:
+        status_code, body = liquor_sheet.import_from_sheet(
+            dry_run=data.get('dry_run', True) is not False,
+            confirm_shrink=data.get('confirm_shrink') is True,
+            sha256=data.get('sha256'), list_sha256=data.get('list_sha256'))
+    except liquor_sheet.SheetError as e:
+        return jsonify({"status": "failed", "reason": str(e), "message": str(e)}), e.status
+    return jsonify(body), status_code
+
+@app.route('/api/liquor_purchases/undo_replace', methods=['POST'])
+@admin_required
+def undo_liquor_replace():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"status": "failed", "reason": "invalid_body"}), 400
+    status_code, body = liquor_manager.undo_replace(dry_run=data.get('dry_run', True) is not False)
+    return jsonify(body), status_code
+
+@app.route('/api/backup/status', methods=['GET'])
+@admin_required
+def backup_status():
+    return jsonify({"status": "success", **backup_service.get_status()}), 200
+
+@app.route('/api/backup/run', methods=['POST'])
+@admin_required
+def backup_run():
+    if not backup_service.start_manual_backup():
+        return jsonify({"status": "failed", "reason": "already_running", "message": "백업이 이미 실행 중입니다."}), 409
+    return jsonify({"status": "success", "message": "백업을 시작했습니다."}), 202
+
 @app.route('/subscriptions/all', methods=['GET'])
 @token_only
 def get_all_subscriptions():
@@ -638,11 +679,13 @@ def handle_subscriptions(user_id):
         return jsonify(subscriptions.get(user_id, []))
     else:
         data = request.get_json()
-        all_data = load_yaml(SUBSCRIPTIONS_FILE)
-        if "subscriptions" not in all_data:
-            all_data["subscriptions"] = {}
-        all_data["subscriptions"][user_id] = data
-        save_yaml(SUBSCRIPTIONS_FILE, all_data)
+        with SUBSCRIPTIONS_LOCK:
+            all_data = load_yaml(SUBSCRIPTIONS_FILE)
+            if "subscriptions" not in all_data:
+                all_data["subscriptions"] = {}
+            current = all_data["subscriptions"].get(user_id, [])
+            all_data["subscriptions"][user_id] = merge_notify_sent(current, data)
+            save_yaml(SUBSCRIPTIONS_FILE, all_data)
         return jsonify({"status": "success"})
 
 @app.route('/users/all', methods=['GET'])

@@ -2,7 +2,7 @@ import os
 import json
 import asyncio
 from datetime import datetime
-from config.config_manager import load_keywords
+from config.config_manager import load_keywords, save_json
 
 MAX_PENDING_ACTIONS = 50  # 최근 것만 보관
 
@@ -28,12 +28,11 @@ def load_agent_config():
     if not os.path.exists(AGENT_CONFIG_PATH):
         save_agent_config(DEFAULT_CONFIG)
         return DEFAULT_CONFIG
-    with open(AGENT_CONFIG_PATH, 'r') as f:
+    with open(AGENT_CONFIG_PATH, 'r', encoding='utf-8') as f:
         return json.load(f)
 
 def save_agent_config(config):
-    with open(AGENT_CONFIG_PATH, 'w') as f:
-        json.dump(config, f, indent=4)
+    save_json(AGENT_CONFIG_PATH, config)  # 원자 저장
 
 def add_pending_action(action_type, details, proposed_patch=None):
     config = load_agent_config()

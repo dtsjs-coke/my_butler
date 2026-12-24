@@ -1,5 +1,6 @@
 import os
 import tempfile
+import threading
 import yaml
 import requests
 import asyncio
@@ -9,6 +10,30 @@ from datetime import datetime, date
 DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "data")
 SUBSCRIPTIONS_FILE = os.path.join(DATA_DIR, "subscriptions.yaml")
 USERS_FILE = os.path.join(DATA_DIR, "users.yaml")
+
+# 구독 파일의 읽기-수정-쓰기를 묶는 잠금 (알림 기록과 API 저장이 같이 씀)
+SUBSCRIPTIONS_LOCK = threading.RLock()
+
+def merge_notify_sent(current_items, new_items):
+    """저장 요청의 notify_sent 에 서버의 기록을 합칩니다. 만료일이 바뀐 항목은 새로 알려야 하므로 합치지 않습니다."""
+    if not isinstance(current_items, list) or not isinstance(new_items, list):
+        return new_items
+
+    def key(item):
+        return (item.get("id") or item.get("name"), item.get("end_date"))
+
+    server = {key(i): i.get("notify_sent") or [] for i in current_items if isinstance(i, dict)}
+    for item in new_items:
+        if not isinstance(item, dict):
+            continue
+        recorded = server.get(key(item))
+        if not recorded:
+            continue
+        sent = list(item.get("notify_sent") or [])
+        known = {str(t).rstrip("d") for t in sent}
+        sent += [t for t in recorded if str(t).rstrip("d") not in known]
+        item["notify_sent"] = sent
+    return new_items
 
 def load_yaml(file_path):
     if not os.path.exists(file_path):
@@ -92,6 +117,10 @@ class SubscriptionService:
 
     def mark_sent(self, note):
         """전송한 알림을 기록. 전송하는 동안 바뀐 내용을 덮어쓰지 않도록 파일을 다시 읽어 반영."""
+        with SUBSCRIPTIONS_LOCK:
+            self._mark_sent_locked(note)
+
+    def _mark_sent_locked(self, note):
         data = load_yaml(SUBSCRIPTIONS_FILE)
         updated = False
         for item in data.get("subscriptions", {}).get(note["user_id"], []):

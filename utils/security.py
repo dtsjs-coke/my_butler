@@ -4,7 +4,9 @@ import subprocess
 from datetime import datetime
 
 # 자식 프로세스에 넘겨도 되는 환경변수 (실행에 필요한 것만)
-SUBPROCESS_ENV_KEYS = ("PATH", "HOME", "LANG", "TMPDIR", "PREFIX", "LD_LIBRARY_PATH", "PYTHONUTF8")
+SUBPROCESS_ENV_KEYS = ("PATH", "HOME", "LANG", "TMPDIR", "PREFIX", "LD_LIBRARY_PATH", "PYTHONUTF8",
+                       # Termux: LD_PRELOAD(libtermux-exec)가 없으면 첫 줄이 /usr/bin/env 인 스크립트가 실행되지 않음
+                       "LD_PRELOAD", "ANDROID_ROOT", "ANDROID_DATA")
 
 
 def safe_subprocess_env():
@@ -29,7 +31,7 @@ class SecurityChecker:
         r"DISCORD_TOKEN", r"GEMINI_API_KEY", r"NAVER_CLIENT_SECRET",
         r"SRT_PW", r"SRT_ID", r"SMARTTHINGS_TOKEN",
         r"TOSS_[A-Z_]+", r"BUTLER_API_TOKEN", r"VWAP_ADMIN_PASSWORD",
-        r"TELEGRAM_[A-Z_]+", r"GH_PAT[A-Z_]*", r"GITHUB_[A-Z_]+"
+        r"TELEGRAM_[A-Z_]+", r"BACKUP_[A-Z_]+", r"GH_PAT[A-Z_]*", r"GITHUB_[A-Z_]+"
     ]
 
     @staticmethod

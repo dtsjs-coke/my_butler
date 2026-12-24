@@ -68,7 +68,7 @@ def test_agent():
             f.write(text.encode("utf-8"))
 
     with mock.patch.object(ba, "LOG_PATH", log), mock.patch.object(ba, "ask_gemini", fake_ask), \
-            mock.patch.object(ba.ButlerAgent, "send_discord", lambda self, content, channel_id=None: sent.append(content)):
+            mock.patch.object(ba.ButlerAgent, "send_discord", lambda self, content, channel_id=None: sent.append(content) or True):
         append("old line\n")
         agent = ba.ButlerAgent()
         run = lambda: asyncio.run(agent.analyze_logs())  # noqa: E731
@@ -95,6 +95,29 @@ def test_agent():
         run()
         check("한 번에 최대 64KB 만 읽음", agent.last_log_size - start == ba.LOG_READ_LIMIT, agent.last_log_size - start)
 
+    for label, send_ok, answer in (("전송 실패", False, "원인"), ("AI 응답 없음", True, ai.AI_NO_RESPONSE)):
+        reports = []
+
+        async def reply(prompt, answer=answer):
+            return answer
+
+        with mock.patch.object(ba, "LOG_PATH", log), mock.patch.object(ba, "ask_gemini", reply), \
+                mock.patch.object(ba.ButlerAgent, "send_discord",
+                                  lambda self, content, channel_id=None: reports.append(content) or send_ok):
+            agent = ba.ButlerAgent()
+            append("OSError: again\n")
+            asyncio.run(agent.analyze_logs())
+        check(f"{label} → 보고함으로 기록하지 않음", agent.reported_errors == {}
+              and len(reports) == (0 if answer == ai.AI_NO_RESPONSE else 1), (agent.reported_errors, reports))
+
+    before = am.load_agent_config()
+    with mock.patch.object(conf.json, "dump", side_effect=OSError("disk")):
+        try:
+            am.save_agent_config({"pending_actions": []})
+        except OSError:
+            pass
+    check("에이전트 설정 저장 실패해도 기존 파일 유지", am.load_agent_config() == before)
+
     for i in range(60):
         am.add_pending_action("SELF_HEALING", str(i))
     actions = am.load_agent_config()["pending_actions"]
@@ -111,6 +134,52 @@ def test_agent():
           and am.load_agent_config()["pending_actions"][-1]["status"] == "acknowledged")
     action_id = am.load_agent_config()["pending_actions"][-1]["id"]
     check("!승인 은 확인 처리 상태만 바꿈", am.resolve_action(action_id)["status"] == "acknowledged")
+
+
+def test_resend():
+    print("\n1-2. 진단 재전송")
+    log = os.path.join(TMP, "resend.log")
+    open(log, "wb").close()
+    sent, prompts, online = [], [], [False]
+
+    async def fake_ask(prompt):
+        prompts.append(prompt)
+        return "원인"
+
+    def send(self, content, channel_id=None):
+        sent.append(content)
+        return online[0]
+
+    def append(text):
+        with open(log, "ab") as f:
+            f.write(text.encode("utf-8"))
+
+    with mock.patch.object(ba, "LOG_PATH", log), mock.patch.object(ba, "ask_gemini", fake_ask), \
+            mock.patch.object(ba.ButlerAgent, "send_discord", send):
+        agent = ba.ButlerAgent()
+        run = lambda: asyncio.run(agent.analyze_logs())  # noqa: E731
+        append("ValueError: once\n")
+        run()
+        append("ValueError: once\n")
+        run()
+        check("대기 중인 같은 오류는 AI 를 다시 부르지 않음", len(prompts) == 1 and len(agent.unsent) == 1)
+        online[0] = True
+        run()
+        check("새 로그가 없어도 다시 보내고 기록", len(sent) == 3 and sent[-1] == sent[0] and not agent.unsent
+              and len(agent.reported_errors) == 1 and len(prompts) == 1, (len(sent), agent.unsent))
+
+        online[0] = False
+        sent.clear()
+        append("KeyError: lost\n")
+        for _ in range(10):
+            run()
+        check("재전송은 최대 5번", len(sent) == 1 + ba.RESEND_MAX_TRIES and not agent.unsent, len(sent))
+
+        with mock.patch.object(ba, "RESEND_MAX_TRIES", 1000):  # 만료 없이 쌓아 보관 상한만 확인
+            for i in range(ba.RESEND_MAX_ITEMS + 3):
+                append(f"Error kind {chr(65 + i)}\n")
+                run()
+        check("보관은 최대 10건", len(agent.unsent) == ba.RESEND_MAX_ITEMS, len(agent.unsent))
 
 
 def test_model():
@@ -235,7 +304,7 @@ def test_subscription():
 
 
 def main():
-    for fn in (test_agent, test_model, test_subscription):
+    for fn in (test_agent, test_resend, test_model, test_subscription):
         try:
             fn()
         except Exception:
