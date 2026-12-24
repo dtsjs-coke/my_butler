@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ title }} · Butler</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232563eb'/%3E%3C/svg%3E">
+    <style>
+        body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; box-sizing: border-box; font-family: sans-serif; background: #f9fafb; color: #111827; }
+        main { width: 100%; max-width: 420px; background: #fff; border: 1px solid #e5e7eb; border-radius: 16px; padding: 32px 24px; text-align: center; }
+        .code { color: #2563eb; font-weight: 700; margin: 0 0 8px; }
+        h1 { font-size: 20px; margin: 0 0 12px; word-break: keep-all; }
+        p { font-size: 14px; color: #4b5563; line-height: 1.6; word-break: keep-all; }
+        a { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 24px; margin-top: 12px; border-radius: 12px; background: #2563eb; color: #fff; font-weight: 700; font-size: 14px; text-decoration: none; }
+        @media (prefers-color-scheme: dark) {
+            body { background: #1a1b1e; color: #f3f4f6; }
+            main { background: #25262b; border-color: #373a40; }
+            .code { color: #60a5fa; }
+            p { color: #c1c2c5; }
+        }
+    </style>
+</head>
+<body>
+    <main>
+        <p class="code">{{ code }}</p>
+        <h1>{{ title }}</h1>
+        <p>{{ message }}</p>
+        <a href="/">홈으로</a>
+    </main>
+</body>
+</html>

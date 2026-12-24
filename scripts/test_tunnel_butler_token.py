@@ -108,7 +108,7 @@ print("== butler_agent ==")
 # 무거운 의존성(core, discord 등)은 스텁으로 대체 (실제 import 없이 send_discord 만 검증)
 stubs = {
     "utils.system_status": ["get_system_status_embed"],
-    "core.ai.service": ["ask_gemini"],
+    "core.ai.service": ["ask_gemini", "AI_NO_RESPONSE"],
     "config.constants": ["STATUS_CHANNEL_ID", "CHAT_CHANNEL_ID"],
     "core.agent_manager": ["load_agent_config", "save_agent_config", "add_pending_action"],
 }

@@ -3,14 +3,15 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>VWAP BOT - Advanced Dashboard</title>
+    <title>자동매매 · Butler</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232563eb'/%3E%3Ctext x='16' y='23' font-family='sans-serif' font-size='19' font-weight='700' text-anchor='middle' fill='white'%3EB%3C/text%3E%3C/svg%3E">
     <!-- Google Fonts -->
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=Noto+Sans+KR:wght@300;400;500;700&family=Fira+Code:wght@400;500&display=swap" rel="stylesheet">
     <!-- TradingView CDN -->
     <script type="text/javascript" src="https://s3.tradingview.com/tv.js"></script>
-    <!-- 유저 매뉴얼 탭 마크다운 렌더링용(버전 고정 + SRI). 로드 실패 시 매뉴얼은 원문 텍스트로 표시됩니다. -->
-    <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js" integrity="sha384-/TQbtLCAerC3jgaim+N78RZSDYV7ryeoBCVqTuzRrFec2akfBkHS7ACQ3PQhvMVi" crossorigin="anonymous"></script>
-    <script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js" integrity="sha384-+VfUPEb0PdtChMwmBcBmykRMDd+v6D/oFmB3rZM/puCMDYcIvF968OimRh4KQY9a" crossorigin="anonymous"></script>
+    <!-- 유저 매뉴얼 탭 마크다운 렌더링용(버전 고정, api/static/vendor). 로드 실패 시 매뉴얼은 원문 텍스트로 표시됩니다. -->
+    <script src="{{ url_for('static', filename='vendor/marked-12.0.2.min.js') }}"></script>
+    <script src="{{ url_for('static', filename='vendor/dompurify-3.1.6.min.js') }}"></script>
     <style>
         :root {
             --bg-color: #05060b;
@@ -51,7 +52,7 @@
         body::before {
             content: '';
             position: absolute;
-            width: 800px;
+            width: min(800px, 90%);
             height: 800px;
             background: radial-gradient(circle, rgba(99, 102, 241, 0.08) 0%, rgba(0,0,0,0) 70%);
             top: -200px;
@@ -987,12 +988,30 @@
             #tab-manual .manual-panel { padding: 16px 12px; }
             #tab-manual .manual-scroll { max-height: 75vh; }
         }
+
+        /* 홈 링크 · 좁은 화면 머리말 · 탭 밀기 표시 */
+        .home-link { display: inline-flex; align-items: center; min-height: 40px; padding: 0 12px; border: 1px solid var(--border-color); border-radius: 10px; color: var(--text-primary); text-decoration: none; font-size: 13px; font-weight: 600; white-space: nowrap; flex: 0 0 auto; }
+        .home-link:hover { border-color: var(--accent-blue); }
+        .nav-tabs.more-right { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 40px), transparent); }
+        .nav-tabs.more-left { -webkit-mask-image: linear-gradient(90deg, transparent, #000 40px); mask-image: linear-gradient(90deg, transparent, #000 40px); }
+        .nav-tabs.more-left.more-right { -webkit-mask-image: linear-gradient(90deg, transparent, #000 40px, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(90deg, transparent, #000 40px, #000 calc(100% - 40px), transparent); }
+        .nav-hint { display: none; order: 3; width: 100%; text-align: right; font-size: 12px; color: var(--text-secondary); margin-top: -4px; }
+        .nav-hint.show { display: block; }
+        @media (max-width: 768px) {
+            header { gap: 8px; }
+            .logo-icon { display: none; }
+            .header-logo { flex-wrap: wrap; gap: 8px; }
+            .header-logo h1 { font-size: 16px; white-space: nowrap; }
+            .header-actions { justify-content: space-between; gap: 6px; }
+            .btn-security-settings, .logout-btn { min-height: 40px; padding: 6px 12px; }
+        }
     </style>
 </head>
 <body>
 
     <header>
         <div class="header-logo">
+            <a class="home-link" href="/">← 홈</a>
             <div class="logo-icon">V</div>
             <div>
                 <h1>LIMIT VWAP</h1>
@@ -1001,7 +1020,7 @@
         </div>
 
         <!-- 중앙 네비게이션 탭 -->
-        <div class="nav-tabs">
+        <div class="nav-tabs" id="navTabs">
             <button class="nav-tab-btn active" onclick="switchTab('overview', this)">📊 종합 자산 현황</button>
             <button class="nav-tab-btn legacy-virtual" onclick="switchTab('virtual_bot', this)">🤖 가상 자동매매</button>
             <button class="nav-tab-btn" onclick="switchTab('real_bot', this)">💼 실제 자동매매</button>
@@ -1011,6 +1030,8 @@
             <button class="nav-tab-btn" onclick="switchTab('manual', this)">📖 유저 매뉴얼</button>
             <button class="nav-tab-btn" onclick="switchTab('explainer', this)">📈 판단 원리</button>
         </div>
+
+        <div class="nav-hint" id="navHint" aria-hidden="true">‹ 탭을 옆으로 밀어 더 보기 ›</div>
 
         <div class="header-actions">
             <label class="legacy-toggle" for="legacyToggle"><input type="checkbox" id="legacyToggle" onchange="setLegacyVirtualVisible(this.checked)"> 고급: 가상봇 V1~V3 표시</label>
@@ -2974,7 +2995,7 @@
                     Object.entries(botData.holdings).forEach(([ticker, info]) => {
                         combinedVHoldingsHtml += `
                             <tr>
-                                <td><strong>${ticker} <span style="font-size: 12px; color:var(--text-secondary);">(${botLabel})</span></strong></td>
+                                <td><strong>${esc(ticker)} <span style="font-size: 12px; color:var(--text-secondary);">(${botLabel})</span></strong></td>
                                 <td>${info.qty}</td>
                                 <td>${formatCurrency(info.entry_price, botData.market)}</td>
                                 <td>${formatCurrency(botData.current_price, botData.market)}</td>
@@ -3037,7 +3058,7 @@
                     if (entries.length > 0) {
                         rHoldingsBody.innerHTML = entries.map(([t, info]) => `
                             <tr>
-                                <td><strong>${t}</strong></td>
+                                <td><strong>${esc(t)}</strong></td>
                                 <td>${info.qty}</td>
                                 <td>${formatCurrency(info.entry_price, rBot.market)}</td>
                                 <td>${formatCurrency(info.eval_value, rBot.market)}</td>
@@ -3180,10 +3201,14 @@
         }
 
         // 5. 봇 시작/정지 제어
+        let realStartPending = false;  // 실거래 시작 연타 방지. 정지는 언제든 다시 보낼 수 있어야 하므로 막지 않는다
         async function toggleBot(mode) {
             const mappedMode = mode === "VIRTUAL" ? activeVirtualTab : mode;
             const isRunning = mappedMode === "REAL" ? r_is_running : v_is_running;
             const action = isRunning ? "stop" : "start";
+            const isRealStart = mappedMode === "REAL" && action === "start";
+            if (isRealStart && realStartPending) return;
+            if (isRealStart) realStartPending = true;
             try {
                 if (mappedMode === "REAL" && !(isRunning ? confirmRealStop() : await confirmRealStart())) return;
                 const response = await fetch('/vwap/api/control', {
@@ -3200,6 +3225,8 @@
                 fetchStatus();
             } catch (err) {
                 alert("명령 전송 네트워크 에러: " + err);
+            } finally {
+                if (isRealStart) realStartPending = false;
             }
         }
 
@@ -4439,6 +4466,23 @@
     });
     window.ManualTab = { show: function () { if (!loaded && !loading) load(); } };
     })();
+    </script>
+    <script>
+        // 탭이 화면보다 넓으면 옆으로 밀 수 있다는 표시를 보여 줍니다.
+        (function () {
+            const tabs = document.getElementById('navTabs');
+            const hint = document.getElementById('navHint');
+            function update() {
+                const rest = tabs.scrollWidth - tabs.clientWidth;
+                tabs.classList.toggle('more-left', rest > 1 && tabs.scrollLeft > 1);
+                tabs.classList.toggle('more-right', rest > 1 && tabs.scrollLeft < rest - 1);
+                hint.classList.toggle('show', rest > 1);
+            }
+            tabs.addEventListener('scroll', update, { passive: true });
+            window.addEventListener('resize', update);
+            new MutationObserver(update).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+            update();
+        })();
     </script>
 </body>
 </html>

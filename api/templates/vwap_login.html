@@ -3,7 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>VWAP BOT - Admin Login</title>
+    <title>로그인 · Butler</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232563eb'/%3E%3Ctext x='16' y='23' font-family='sans-serif' font-size='19' font-weight='700' text-anchor='middle' fill='white'%3EB%3C/text%3E%3C/svg%3E">
     <!-- Google Fonts Outfit & Noto Sans KR -->
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&family=Noto+Sans+KR:wght@300;400;700&display=swap" rel="stylesheet">
     <style>
@@ -32,8 +33,9 @@
             align-items: center;
             justify-content: center;
             min-height: 100vh;
-            overflow: hidden;
+            overflow-x: hidden;
             position: relative;
+            padding: 16px;
         }
 
         /* 배경 데코레이션 그라디언트 구체 */
@@ -44,7 +46,7 @@
             height: 400px;
             background: radial-gradient(circle, var(--accent-glow) 0%, rgba(0,0,0,0) 70%);
             top: -100px;
-            right: -100px;
+            right: 0;
             z-index: 0;
         }
 
@@ -195,10 +197,21 @@
             opacity: 1;
         }
 
+        .home-link {
+            display: inline-flex;
+            align-items: center;
+            min-height: 44px;
+            margin-top: 16px;
+            padding: 0 16px;
+            color: #93c5fd;
+            font-size: 14px;
+            font-weight: 600;
+        }
+
         .footer-text {
-            margin-top: 40px;
-            font-size: 11px;
-            color: rgba(255, 255, 255, 0.25);
+            margin-top: 16px;
+            font-size: 12px;
+            color: #9ca3af;
             letter-spacing: 0.5px;
         }
     </style>
@@ -221,6 +234,8 @@
             <button type="submit" class="btn-submit">인증 및 대시보드 진입</button>
             <div id="errorMsg" class="error-message">비밀번호가 올바르지 않습니다.</div>
         </form>
+
+        <a class="home-link" href="/">← 홈으로</a>
 
         <p class="footer-text">S9 Butler Autonomous System © 2026</p>
     </div>

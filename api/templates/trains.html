@@ -1,17 +1,30 @@
 {% extends "base.html" %}
 
-{% block page_title %}SRT 열차 예약{% endblock %}
+{% block page_title %}SRT 예약{% endblock %}
 
 {% block content %}
 <div class="space-y-8" id="srt-app">
     <div id="srt-restore-notice" class="hidden px-4 py-3 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 text-sm rounded-xl"></div>
+    {% if not srt_enabled %}
+    <section class="bg-white dark:bg-dark-card p-6 rounded-2xl border border-gray-200 dark:border-dark-border shadow-sm space-y-3 break-keep">
+        <h2 class="text-xl font-bold flex items-center gap-2">
+            <i data-lucide="train" class="w-5 h-5 text-gray-500 dark:text-gray-400"></i>
+            SRT 예약은 운영하지 않습니다
+        </h2>
+        <p class="text-sm text-gray-600 dark:text-gray-300">2026년 9월 1일부터 KTX 와 SRT 가 통합 운행되어 기존 연결 방식을 쓰지 않습니다.</p>
+        <p class="text-sm text-gray-600 dark:text-gray-300">승차권은 <b>코레일+</b> 앱에서 예매해 주세요.</p>
+    </section>
+    <p id="srt-login-hint" class="hidden text-sm text-gray-600 dark:text-gray-300">
+        남아 있는 대기 작업은 <a href="/vwap/?next=%2Ftrains" class="font-bold text-blue-700 dark:text-blue-300 underline">로그인</a>하면 확인하고 지울 수 있습니다.
+    </p>
+    {% else %}
     <!-- Step 1: 역 선택 -->
     <section id="step-1" class="space-y-6">
         <h2 class="text-2xl font-bold">1단계: 어디로 가시나요?</h2>
         <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
             <!-- 출발역 -->
             <div class="bg-white dark:bg-dark-card p-6 rounded-2xl border border-gray-200 dark:border-dark-border shadow-sm">
-                <label class="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-4">출발역</label>
+                <label for="dep-station" class="block text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-widest mb-4">출발역</label>
                 <select id="dep-station" class="w-full px-4 py-3 bg-gray-50 dark:bg-dark-bg border border-gray-200 dark:border-dark-border rounded-xl focus:ring-2 focus:ring-blue-500 outline-none">
                     <option value="">출발역 선택</option>
                     {% for station in stations %}
@@ -21,7 +34,7 @@
             </div>
             <!-- 도착역 -->
             <div class="bg-white dark:bg-dark-card p-6 rounded-2xl border border-gray-200 dark:border-dark-border shadow-sm">
-                <label class="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-4">도착역</label>
+                <label for="arr-station" class="block text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-widest mb-4">도착역</label>
                 <select id="arr-station" class="w-full px-4 py-3 bg-gray-50 dark:bg-dark-bg border border-gray-200 dark:border-dark-border rounded-xl focus:ring-2 focus:ring-blue-500 outline-none">
                     <option value="">도착역 선택</option>
                     {% for station in stations %}
@@ -38,25 +51,25 @@
     <!-- Step 2: 날짜 및 시간 선택 -->
     <section id="step-2" class="hidden space-y-6">
         <div class="flex items-center gap-4">
-            <button type="button" onclick="prevStep(1)" class="p-2 hover:bg-gray-100 dark:hover:bg-dark-card rounded-lg">
+            <button type="button" onclick="prevStep(1)" aria-label="이전 단계" class="w-10 h-10 flex-shrink-0 flex items-center justify-center hover:bg-gray-100 dark:hover:bg-dark-card rounded-lg">
                 <i data-lucide="arrow-left" class="w-5 h-5"></i>
             </button>
             <h2 class="text-2xl font-bold">2단계: 언제 출발하시나요?</h2>
         </div>
         <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
             <div class="bg-white dark:bg-dark-card p-6 rounded-2xl border border-gray-200 dark:border-dark-border shadow-sm">
-                <label class="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-4">출발 일자</label>
+                <label for="srt-date" class="block text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-widest mb-4">출발 일자</label>
                 <input type="date" id="srt-date" class="w-full px-4 py-3 bg-gray-50 dark:bg-dark-bg border border-gray-200 dark:border-dark-border rounded-xl focus:ring-2 focus:ring-blue-500 outline-none">
             </div>
             <div class="bg-white dark:bg-dark-card p-6 rounded-2xl border border-gray-200 dark:border-dark-border shadow-sm">
-                <label class="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-4">출발 시간 (이후) (hhmmss)</label>
+                <label for="srt-time" class="block text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-widest mb-4">출발 시간 (이후) (hhmmss)</label>
                 <input type="text" id="srt-time" value="080000" placeholder="예: 080000" class="w-full px-4 py-3 bg-gray-50 dark:bg-dark-bg border border-gray-200 dark:border-dark-border rounded-xl focus:ring-2 focus:ring-blue-500 outline-none">
-                <p class="text-[10px] text-gray-400 mt-2">* 입력한 시간 이후 열차부터 조회합니다.</p>
+                <p class="text-xs text-gray-500 dark:text-gray-400 mt-2">* 입력한 시간 이후 열차부터 조회합니다.</p>
             </div>
             <div class="bg-white dark:bg-dark-card p-6 rounded-2xl border border-gray-200 dark:border-dark-border shadow-sm">
-                <label class="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-4">조회 시간 한도 (hhmmss)</label>
+                <label for="srt-time-limit" class="block text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-widest mb-4">조회 시간 한도 (hhmmss)</label>
                 <input type="text" id="srt-time-limit" placeholder="예: 235959" class="w-full px-4 py-3 bg-gray-50 dark:bg-dark-bg border border-gray-200 dark:border-dark-border rounded-xl focus:ring-2 focus:ring-blue-500 outline-none">
-                <p class="text-[10px] text-gray-400 mt-2">* 입력한 시간 이전 열차만 조회합니다.</p>
+                <p class="text-xs text-gray-500 dark:text-gray-400 mt-2">* 입력한 시간 이전 열차만 조회합니다.</p>
             </div>
         </div>
         <button type="button" onclick="nextStep(3)" class="w-full py-4 bg-blue-600 text-white font-bold rounded-2xl hover:bg-blue-700 transition-all flex items-center justify-center gap-2">
@@ -67,7 +80,7 @@
     <!-- Step 3: 인원 및 옵션 설정 -->
     <section id="step-3" class="hidden space-y-6">
         <div class="flex items-center gap-4">
-            <button type="button" onclick="prevStep(2)" class="p-2 hover:bg-gray-100 dark:hover:bg-dark-card rounded-lg">
+            <button type="button" onclick="prevStep(2)" aria-label="이전 단계" class="w-10 h-10 flex-shrink-0 flex items-center justify-center hover:bg-gray-100 dark:hover:bg-dark-card rounded-lg">
                 <i data-lucide="arrow-left" class="w-5 h-5"></i>
             </button>
             <h2 class="text-2xl font-bold">3단계: 누구와 어떻게 가시나요?</h2>
@@ -75,27 +88,27 @@
         
         <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
             <div class="bg-white dark:bg-dark-card p-4 rounded-xl border border-gray-200 dark:border-dark-border">
-                <label class="block text-[10px] font-bold text-gray-400 uppercase mb-2">어른</label>
+                <label for="count-adult" class="block text-xs font-bold text-gray-500 dark:text-gray-400 uppercase mb-2">어른</label>
                 <input type="number" id="count-adult" value="1" min="0" max="9" class="w-full px-3 py-2 bg-gray-50 dark:bg-dark-bg rounded-lg outline-none">
             </div>
             <div class="bg-white dark:bg-dark-card p-4 rounded-xl border border-gray-200 dark:border-dark-border">
-                <label class="block text-[10px] font-bold text-gray-400 uppercase mb-2">어린이</label>
+                <label for="count-child" class="block text-xs font-bold text-gray-500 dark:text-gray-400 uppercase mb-2">어린이</label>
                 <input type="number" id="count-child" value="0" min="0" max="9" class="w-full px-3 py-2 bg-gray-50 dark:bg-dark-bg rounded-lg outline-none">
             </div>
             <div class="bg-white dark:bg-dark-card p-4 rounded-xl border border-gray-200 dark:border-dark-border">
-                <label class="block text-[10px] font-bold text-gray-400 uppercase mb-2">경로(65세+)</label>
+                <label for="count-senior" class="block text-xs font-bold text-gray-500 dark:text-gray-400 uppercase mb-2">경로(65세+)</label>
                 <input type="number" id="count-senior" value="0" min="0" max="9" class="w-full px-3 py-2 bg-gray-50 dark:bg-dark-bg rounded-lg outline-none">
             </div>
             <div class="bg-white dark:bg-dark-card p-4 rounded-xl border border-gray-200 dark:border-dark-border">
-                <label class="block text-[10px] font-bold text-gray-400 uppercase mb-2">장애인</label>
+                <label for="count-disability" class="block text-xs font-bold text-gray-500 dark:text-gray-400 uppercase mb-2">장애인</label>
                 <input type="number" id="count-disability" value="0" min="0" max="9" class="w-full px-3 py-2 bg-gray-50 dark:bg-dark-bg rounded-lg outline-none">
             </div>
         </div>
 
         <div class="bg-white dark:bg-dark-card p-6 rounded-2xl border border-gray-200 dark:border-dark-border shadow-sm space-y-4">
-            <label class="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-2">좌석 옵션</label>
+            <label class="block text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-widest mb-2">좌석 옵션</label>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <select id="seat-type" class="w-full px-4 py-3 bg-gray-50 dark:bg-dark-bg border border-gray-200 dark:border-dark-border rounded-xl outline-none">
+                <select id="seat-type" aria-label="좌석 종류" class="w-full px-4 py-3 bg-gray-50 dark:bg-dark-bg border border-gray-200 dark:border-dark-border rounded-xl outline-none">
                     <option value="GENERAL_FIRST">일반실 우선</option>
                     <option value="GENERAL_ONLY">일반실 전용</option>
                     <option value="SPECIAL_FIRST">특실 우선</option>
@@ -108,26 +121,29 @@
             </div>
         </div>
 
-        <button type="button" onclick="submitReservation()" id="btn-submit" class="w-full py-4 bg-orange-500 text-white font-bold rounded-2xl hover:bg-orange-600 shadow-lg shadow-orange-500/20 transition-all flex items-center justify-center gap-2">
+        <button type="button" onclick="submitReservation()" id="btn-submit" class="w-full py-4 bg-orange-700 text-white font-bold rounded-2xl hover:bg-orange-800 shadow-lg shadow-orange-500/20 transition-all flex items-center justify-center gap-2">
             예약 대기열 등록 <i data-lucide="check-circle" class="w-5 h-5"></i>
         </button>
     </section>
 
+    {% endif %}
+
     <!-- 현재 대기열 상태 -->
-    <section class="mt-12">
+    <section id="queue-section" class="mt-12 {% if not srt_enabled %}hidden{% endif %}">
         <div class="flex items-center justify-between mb-6">
-            <h2 class="text-xl font-bold">현재 예약 대기 목록</h2>
-            <button onclick="loadQueue()" class="p-2 hover:bg-gray-100 dark:hover:bg-dark-card rounded-lg text-gray-400" title="새로고침">
+            <h2 class="text-xl font-bold">{% if srt_enabled %}현재 예약 대기 목록{% else %}남아 있는 대기 작업{% endif %}</h2>
+            <button type="button" onclick="loadQueue()" class="w-10 h-10 flex items-center justify-center hover:bg-gray-100 dark:hover:bg-dark-card rounded-lg text-gray-500 dark:text-gray-400" title="새로고침" aria-label="대기 목록 새로고침">
                 <i data-lucide="refresh-cw" class="w-4 h-4"></i>
             </button>
         </div>
         <div id="queue-list" class="space-y-4">
-            <p class="text-sm text-gray-400 italic">대기열을 불러오는 중...</p>
+            <p class="text-sm text-gray-500 dark:text-gray-400 italic">대기열을 불러오는 중...</p>
         </div>
     </section>
 </div>
 
 <script>
+    const SRT_ENABLED = {{ 'true' if srt_enabled else 'false' }};
     let srtData = {
         dep: '', arr: '', date: '', time: '', time_limit: '',
         adult: 1, child: 0, senior: 0, disability: 0,
@@ -204,26 +220,31 @@
         showRestoreNotice('입력하신 예매 정보를 복원했습니다. 확인 후 "예약 대기열 등록"을 눌러 주세요.');
     }
 
+    // 날짜의 기준은 한국 시간
+    function todayKst() {
+        return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+    }
+
     function nextStep(step) {
         if (step === 2) {
             srtData.dep = document.getElementById('dep-station').value;
             srtData.arr = document.getElementById('arr-station').value;
             if (!srtData.dep || !srtData.arr) {
-                alert("출발역과 도착역을 모두 선택해주세요.");
+                butlerToast('출발역과 도착역을 모두 선택해 주세요.', 'error');
                 return;
             }
             if (srtData.dep === srtData.arr) {
-                alert("출발역과 도착역은 달라야 합니다.");
+                butlerToast('출발역과 도착역은 달라야 합니다.', 'error');
                 return;
             }
-            const today = new Date().toISOString().split('T')[0];
-            document.getElementById('srt-date').value = today;
+            const dateInput = document.getElementById('srt-date');
+            if (!dateInput.value) dateInput.value = todayKst();  // 이미 고른 날짜는 유지
         }
         
         if (step === 3) {
             const rawDate = document.getElementById('srt-date').value;
             if (!rawDate) {
-                alert("출발 일자를 선택해주세요.");
+                butlerToast('출발 일자를 선택해 주세요.', 'error');
                 return;
             }
             srtData.date = rawDate.replace(/-/g, '');
@@ -266,22 +287,22 @@
             });
             if (res.status === 401) {
                 saveDraft();
-                alert("로그인이 필요합니다. 로그인 화면으로 이동합니다.\n(입력하신 예매 정보는 로그인 후 복원됩니다.)");
+                await butlerConfirm('로그인이 필요합니다. 로그인 화면으로 이동합니다.\n(입력하신 예매 정보는 로그인 후 복원됩니다.)', { hideCancel: true });
                 location.href = LOGIN_URL;
                 return;
             }
             const result = await res.json();
             if (result.status === 'success') {
-                alert("성공! 예약 대기열에 등록되었습니다.");
+                butlerFlash('예약 대기열에 등록했습니다.', 'success');
                 location.reload();
             } else {
-                alert("실패: " + (result.reason || "알 수 없는 오류"));
+                butlerToast('등록하지 못했습니다: ' + (result.message || result.reason || '알 수 없는 오류'), 'error');
                 btn.disabled = false;
                 btn.innerText = '예약 대기열 등록';
             }
         } catch (e) {
             console.error(e);
-            alert("네트워크 오류가 발생했습니다.");
+            butlerToast('네트워크 오류가 발생했습니다.', 'error');
             btn.disabled = false;
             btn.innerText = '예약 대기열 등록';
         }
@@ -298,14 +319,20 @@
         queueInflight = true;
         try {
             // 자동 조회: 401이어도 이동하지 않고 로그인 안내를 보여 준다.
-            const res = await butlerFetch('/api/srt/queue', { redirectOn401: false });
+            // 로그인하지 않았으면 대기열은 요청하지 않고 로그인 안내를 보여 줍니다.
+            const session = await fetch('/api/session', { credentials: 'same-origin' });
+            const loggedOut = session.ok && !(await session.json()).logged_in;
+            const res = loggedOut ? { status: 401 } : await butlerFetch('/api/srt/queue', { redirectOn401: false });
             const container = document.getElementById('queue-list');
+            const hint = document.getElementById('srt-login-hint');
+            if (hint) hint.classList.toggle('hidden', res.status !== 401);
             if (res.status === 401) {
                 container.innerHTML = `
                     <div class="flex items-center justify-between gap-4 bg-white dark:bg-dark-card p-4 rounded-2xl border border-gray-200 dark:border-dark-border">
                         <p class="text-sm text-gray-500 dark:text-gray-400">🔒 로그인하면 예매 대기열을 볼 수 있습니다</p>
                         <a href="${escapeHtml(LOGIN_URL)}" class="px-4 py-2 bg-blue-600 text-white text-sm font-bold rounded-xl hover:bg-blue-700 transition-colors whitespace-nowrap">로그인</a>
                     </div>`;
+                showQueueSection(false);
                 stopPolling(); // 미로그인: 자동 폴링 중단. 탭 복귀/포커스 시 1회 재시도한다.
                 return;
             }
@@ -313,8 +340,10 @@
             startPolling(); // 200: 폴링 재개(이미 돌고 있으면 무시)
             const data = await res.json();
             
-            if (!data.queue || Object.keys(data.queue).length === 0) {
-                container.innerHTML = '<p class="text-sm text-gray-400 italic">현재 진행 중인 예약 작업이 없습니다.</p>';
+            const empty = !data.queue || Object.keys(data.queue).length === 0;
+            showQueueSection(!empty);
+            if (empty) {
+                container.innerHTML = '<p class="text-sm text-gray-500 dark:text-gray-400 italic">현재 진행 중인 예약 작업이 없습니다.</p>';
                 return;
             }
 
@@ -331,12 +360,12 @@
                                 </div>
                                 <div>
                                     <p class="text-sm font-bold">${escapeHtml(task.dep)} → ${escapeHtml(task.arr)}</p>
-                                    <p class="text-[10px] text-gray-400">${escapeHtml(task.date)} ${escapeHtml(timeLabel)} | ${escapeHtml(userLabel)}</p>
+                                    <p class="text-xs text-gray-500 dark:text-gray-400">${escapeHtml(task.date)} ${escapeHtml(timeLabel)} | ${escapeHtml(userLabel)}</p>
                                 </div>
                             </div>
                             <div class="flex items-center gap-4">
-                                <span class="px-2 py-1 bg-blue-50 dark:bg-blue-900/20 text-blue-600 text-[10px] font-bold rounded-lg">${escapeHtml(task.status || '대기')}</span>
-                                <button data-queue-user="${escapeHtml(user)}" data-queue-idx="${idx}" class="p-2 text-gray-400 hover:text-red-500 transition-colors" title="삭제">
+                                <span class="px-2 py-1 bg-blue-50 dark:bg-blue-900/20 text-blue-600 text-xs font-bold rounded-lg">${escapeHtml(task.status || '대기')}</span>
+                                <button data-queue-user="${escapeHtml(user)}" data-queue-idx="${idx}" class="w-10 h-10 flex items-center justify-center text-gray-500 dark:text-gray-400 hover:text-red-600 transition-colors" title="삭제" aria-label="대기 작업 삭제">
                                     <i data-lucide="trash-2" class="w-4 h-4"></i>
                                 </button>
                             </div>
@@ -351,10 +380,17 @@
             if(window.lucide) lucide.createIcons();
         } catch (e) { 
             console.error("Queue load failed", e);
+            document.getElementById('queue-section').classList.remove('hidden');
             document.getElementById('queue-list').innerHTML = '<p class="text-xs text-red-400">대기열 로딩 실패</p>';
         } finally {
             queueInflight = false;
         }
+    }
+
+    // 미운영일 때는 남은 작업이 있는 경우에만 목록을 보여 줍니다.
+    function showQueueSection(hasTasks) {
+        if (SRT_ENABLED) return;
+        document.getElementById('queue-section').classList.toggle('hidden', !hasTasks);
     }
 
     // 다른 탭에서 로그인한 뒤 돌아오면(폴링이 멈춘 상태일 때만) 1회 재조회한다.
@@ -365,7 +401,7 @@
     window.addEventListener('focus', retryIfStopped);
 
     async function deleteQueueTask(userId, taskIdx) {
-        if (!confirm("이 예약 작업을 대기열에서 삭제하시겠습니까?")) return;
+        if (!await butlerConfirm('이 예약 작업을 대기열에서 삭제할까요?', { okText: '삭제', danger: true })) return;
         try {
             const res = await butlerFetch('/api/srt/queue', {
                 method: 'DELETE',
@@ -374,7 +410,7 @@
                 redirectOn401: false
             });
             if (res.status === 401) {
-                alert("로그인이 필요합니다. 로그인 화면으로 이동합니다.");
+                await butlerConfirm('로그인이 필요합니다. 로그인 화면으로 이동합니다.', { hideCancel: true });
                 location.href = LOGIN_URL;
                 return;
             }
@@ -382,18 +418,19 @@
             if (result.status === 'success') {
                 loadQueue();
             } else {
-                alert("삭제 실패: " + result.reason);
+                butlerToast('삭제하지 못했습니다: ' + result.reason, 'error');
             }
-        } catch (e) { alert("작업 삭제 중 오류가 발생했습니다."); }
+        } catch (e) { butlerToast('삭제하는 중 오류가 발생했습니다.', 'error'); }
     }
 
     // 초기화
     document.addEventListener('DOMContentLoaded', () => {
-        // 오늘 날짜를 기본값으로 설정
-        const today = new Date().toISOString().split('T')[0];
-        document.getElementById('srt-date').value = today;
-
-        restoreDraft();
+        if (SRT_ENABLED) {
+            const dateInput = document.getElementById('srt-date');
+            dateInput.min = todayKst();
+            dateInput.value = todayKst();
+            restoreDraft();
+        }
         startPolling();
         loadQueue();
 

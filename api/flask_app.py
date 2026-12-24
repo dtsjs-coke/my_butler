@@ -38,7 +38,69 @@ CHAT_CHANNEL_ID = int(os.getenv("CHAT_CHANNEL_ID", 0))
 # 로그인 없이 열리는 페이지: /, /trains, /settlement, /liquor, /news, 그리고 GET /api/system_status
 # (사용자 결정 2026-10-07, 2026-10-08 공개 범위 변경: / · /trains · system_status 추가 공개).
 # 로그인 필요: SRT 큐 조회·삭제·예매 API, 키워드 API, 주류 쓰기, VWAP 전체.
-from api.auth import session_or_token, token_only, local_send_only, page_login_required
+from api.auth import session_or_token, token_only, local_send_only, page_login_required, has_admin_session
+from api.home_summary import build_summary
+
+# ---------------------------------------------------------------------------
+# 응답 헤더 · 오류 화면
+# ---------------------------------------------------------------------------
+# 외부 스크립트는 정산(cdnjs)과 자동매매 차트(tradingview)만 허용합니다. 나머지는 api/static/vendor 에서 제공합니다.
+CONTENT_SECURITY_POLICY = (
+    "script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://s3.tradingview.com; "
+    "object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+)
+# JSON 으로 답하는 경로 (화면이 아닌 곳의 404·500)
+API_PATH_PREFIXES = ('/api/', '/vwap/api/', '/vwap/login', '/vwap/logout', '/subscriptions', '/users', '/send')
+
+
+@app.after_request
+def set_response_headers(response):
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    response.headers['Referrer-Policy'] = 'same-origin'
+    response.headers['X-Frame-Options'] = 'DENY'
+    response.headers['Content-Security-Policy'] = CONTENT_SECURITY_POLICY
+    if request.path.startswith('/static/vendor/') and response.status_code in (200, 304):
+        # 파일 이름에 버전이 있으므로 길게 캐시
+        response.headers['Cache-Control'] = 'public, max-age=31536000, immutable'
+    elif response.mimetype in ('text/html', 'application/json') or request.path.startswith(API_PATH_PREFIXES):
+        response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
+def _error_response(status, reason, title, message):
+    if request.path.startswith(API_PATH_PREFIXES):
+        return jsonify({"status": "failed", "reason": reason, "message": message}), status
+    return render_template('error.html', code=status, title=title, message=message), status
+
+
+@app.errorhandler(404)
+def handle_not_found(error):
+    return _error_response(404, "not_found", "페이지를 찾을 수 없습니다",
+                           "주소가 잘못되었거나 없어진 페이지입니다.")
+
+
+@app.errorhandler(500)
+def handle_server_error(error):
+    return _error_response(500, "server_error", "처리 중 문제가 생겼습니다",
+                           "잠시 후 다시 시도해 주세요. 계속되면 서버 로그를 확인해 주세요.")
+
+
+@app.context_processor
+def inject_menu_flags():
+    return {"srt_enabled": SRT_ENABLED}
+
+
+@app.route('/api/session')
+def api_session():
+    """화면이 로그인 상태를 표시할 때 씁니다. 참/거짓만 알려 줍니다."""
+    return jsonify({"logged_in": bool(has_admin_session())})
+
+
+@app.route('/api/home_summary')
+@admin_required
+def api_home_summary():
+    return jsonify({"status": "success", **build_summary()})
+
 
 @app.route('/')
 def home():
@@ -650,7 +712,8 @@ def undo_liquor_replace():
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return jsonify({"status": "failed", "reason": "invalid_body"}), 400
-    status_code, body = liquor_manager.undo_replace(dry_run=data.get('dry_run', True) is not False)
+    status_code, body = liquor_manager.undo_replace(dry_run=data.get('dry_run', True) is not False,
+                                                    snapshot_id=data.get('snapshot_id'))
     return jsonify(body), status_code
 
 @app.route('/api/backup/status', methods=['GET'])

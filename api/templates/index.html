@@ -1,196 +1,266 @@
 {% extends "base.html" %}
 
-{% block page_title %}Dashboard Home{% endblock %}
+{% block page_title %}홈{% endblock %}
 
 {% block content %}
 <div class="space-y-8">
-    <section>
-        <div class="flex items-baseline justify-between mb-6">
-            <h2 class="text-2xl font-bold">Welcome back, Butler Pro</h2>
-            <span id="last-updated" class="text-xs text-gray-400">Last updated: --</span>
+    <!-- 1. 지금 확인할 일 (로그인한 경우에만 서버가 내용을 줍니다) -->
+    <section aria-labelledby="todo-title">
+        <h2 id="todo-title" class="text-xl lg:text-2xl font-bold mb-4">지금 확인할 일</h2>
+        <p id="todo-loading" class="text-sm text-gray-600 dark:text-gray-300">불러오는 중...</p>
+
+        <div id="todo-guest" class="hidden bg-white dark:bg-dark-card p-5 rounded-2xl border border-gray-200 dark:border-dark-border shadow-sm">
+            <p class="text-sm font-medium break-keep">로그인하면 볼 수 있습니다.</p>
+            <a id="todo-login" href="/vwap/?next=%2F" class="mt-3 inline-flex items-center gap-2 min-h-10 px-5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold rounded-xl">
+                <i data-lucide="lock" class="w-4 h-4"></i> 로그인
+            </a>
         </div>
 
-        <!-- Device Monitoring Grid -->
-        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            <!-- 1. Battery -->
-            <div class="bg-white dark:bg-dark-card p-6 rounded-2xl border border-gray-200 dark:border-dark-border shadow-sm">
-                <div class="flex items-center justify-between gap-4">
-                    <div class="flex-1 min-w-0">
-                        <div class="w-10 h-10 bg-blue-100 dark:bg-blue-900/30 text-blue-600 rounded-lg flex items-center justify-center mb-4">
-                            <i data-lucide="battery"></i>
-                        </div>
-                        <h3 class="text-sm font-medium text-gray-500 dark:text-gray-400 mb-1">Battery</h3>
-                        <p id="batt-status" class="text-xl font-bold">--% <span id="batt-extra" class="text-xs font-normal text-gray-400 ml-2">--</span></p>
-                    </div>
-                    <svg id="batt-spark" class="w-20 sm:w-24 h-10 flex-shrink-0" viewBox="0 0 100 40" preserveAspectRatio="none"></svg>
-                </div>
-            </div>
+        <p id="todo-error" class="hidden text-sm text-red-700 dark:text-red-300">확인할 일을 불러오지 못했습니다. 잠시 후 새로 고쳐 주세요.</p>
 
-            <!-- 2. Temperature -->
-            <div class="bg-white dark:bg-dark-card p-6 rounded-2xl border border-gray-200 dark:border-dark-border shadow-sm">
-                <div class="flex items-center justify-between gap-4">
-                    <div class="flex-1 min-w-0">
-                        <div class="w-10 h-10 bg-red-100 dark:bg-red-900/30 text-red-600 rounded-lg flex items-center justify-center mb-4">
-                            <i data-lucide="thermometer"></i>
-                        </div>
-                        <h3 class="text-sm font-medium text-gray-500 dark:text-gray-400 mb-1">Device Temp</h3>
-                        <p id="sys-temp" class="text-xl font-bold text-gray-900 dark:text-gray-100">--°C</p>
-                    </div>
-                    <svg id="temp-spark" class="w-20 sm:w-24 h-10 flex-shrink-0" viewBox="0 0 100 40" preserveAspectRatio="none"></svg>
+        <div id="todo-cards" class="hidden grid grid-cols-1 md:grid-cols-2 gap-4">
+            {% for key, icon, title, href in [
+                ('car', 'car', '차 예약·점검', '/car'),
+                ('card', 'credit-card', '카드 만료 (60일 안)', '/card'),
+                ('subscription', 'receipt', '구독 만료 (30일 안)', ''),
+                ('bot', 'trending-up', '자동매매 봇', '/vwap/')
+            ] %}
+            <article class="bg-white dark:bg-dark-card p-4 rounded-2xl border border-gray-200 dark:border-dark-border shadow-sm min-w-0">
+                <div class="flex items-center justify-between gap-2 mb-2">
+                    <h3 class="text-sm font-bold flex items-center gap-2">
+                        <i data-lucide="{{ icon }}" class="w-4 h-4 text-blue-600 dark:text-blue-400"></i> {{ title }}
+                    </h3>
+                    {% if href %}
+                    <a href="{{ href }}" class="inline-flex items-center min-h-10 px-2 text-xs font-bold text-blue-700 dark:text-blue-300">열기</a>
+                    {% endif %}
                 </div>
-            </div>
-
-            <!-- 3. RAM Usage -->
-            <div class="bg-white dark:bg-dark-card p-6 rounded-2xl border border-gray-200 dark:border-dark-border shadow-sm">
-                <div class="flex items-center justify-between gap-4">
-                    <div class="flex-1 min-w-0">
-                        <div class="w-10 h-10 bg-purple-100 dark:bg-purple-900/30 text-purple-600 rounded-lg flex items-center justify-center mb-4">
-                            <i data-lucide="cpu"></i>
-                        </div>
-                        <h3 class="text-sm font-medium text-gray-500 dark:text-gray-400 mb-1">RAM Usage</h3>
-                        <p id="mem-status" class="text-xl font-bold">--% <span id="mem-extra" class="text-xs font-normal text-gray-400 ml-2">--</span></p>
-                    </div>
-                    <svg id="mem-spark" class="w-20 sm:w-24 h-10 flex-shrink-0" viewBox="0 0 100 40" preserveAspectRatio="none"></svg>
-                </div>
-            </div>
-
-            <!-- 4. AP (CPU) Usage -->
-            <div class="bg-white dark:bg-dark-card p-6 rounded-2xl border border-gray-200 dark:border-dark-border shadow-sm">
-                <div class="flex items-center justify-between gap-4">
-                    <div class="flex-1 min-w-0">
-                        <div class="w-10 h-10 bg-orange-100 dark:bg-orange-900/30 text-orange-600 rounded-lg flex items-center justify-center mb-4">
-                            <i data-lucide="zap"></i>
-                        </div>
-                        <h3 class="text-sm font-medium text-gray-500 dark:text-gray-400 mb-1" title="안드로이드 권한 제한으로 기기 전체 CPU는 읽을 수 없어, Butler 프로세스가 점유한 CPU를 표시합니다 (100% = 8코어 전부 점유)">AP Usage <span class="text-[10px] text-gray-400">(Butler 프로세스)</span></h3>
-                        <p id="cpu-status" class="text-xl font-bold text-gray-900 dark:text-gray-100">--%</p>
-                    </div>
-                    <svg id="cpu-spark" class="w-20 sm:w-24 h-10 flex-shrink-0" viewBox="0 0 100 40" preserveAspectRatio="none"></svg>
-                </div>
-            </div>
-
-            <!-- 5. HDD (Storage) Usage -->
-            <div class="bg-white dark:bg-dark-card p-6 rounded-2xl border border-gray-200 dark:border-dark-border shadow-sm">
-                <div class="flex items-center justify-between gap-4">
-                    <div class="flex-1 min-w-0">
-                        <div class="w-10 h-10 bg-green-100 dark:bg-green-900/30 text-green-600 rounded-lg flex items-center justify-center mb-4">
-                            <i data-lucide="hard-drive"></i>
-                        </div>
-                        <h3 class="text-sm font-medium text-gray-500 dark:text-gray-400 mb-1">HDD Storage</h3>
-                        <p id="storage-status" class="text-xl font-bold">--% <span id="storage-extra" class="text-xs font-normal text-gray-400 ml-2">--</span></p>
-                    </div>
-                    <svg id="storage-spark" class="w-20 sm:w-24 h-10 flex-shrink-0" viewBox="0 0 100 40" preserveAspectRatio="none"></svg>
-                </div>
-            </div>
+                <ul id="todo-{{ key }}" class="space-y-2 text-sm"></ul>
+            </article>
+            {% endfor %}
         </div>
     </section>
 
-    <section>
-        <div class="flex items-center justify-between mb-6">
-            <h2 class="text-xl font-bold">Quick Actions</h2>
-        </div>
-        <div class="grid grid-cols-2 gap-4">
-            <button id="btn-manage-news" class="flex flex-col items-center justify-center p-8 bg-gray-100 dark:bg-dark-card rounded-2xl border-2 border-dashed border-gray-300 dark:border-dark-border hover:border-blue-500 transition-colors group">
-                <i data-lucide="newspaper" class="w-8 h-8 text-gray-400 group-hover:text-blue-500 mb-2"></i>
-                <span class="text-sm font-medium">Manage News</span>
-            </button>
-            <a href="/trains" class="flex flex-col items-center justify-center p-8 bg-gray-100 dark:bg-dark-card rounded-2xl border-2 border-dashed border-gray-300 dark:border-dark-border hover:border-blue-500 transition-colors group">
-                <i data-lucide="train" class="w-8 h-8 text-gray-400 group-hover:text-blue-500 mb-2"></i>
-                <span class="text-sm font-medium">SRT Reservation</span>
+    <!-- 2. 바로가기 -->
+    <section aria-labelledby="shortcut-title">
+        <h2 id="shortcut-title" class="text-base font-bold mb-3">바로가기</h2>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            {% for href, icon, label in [('/news', 'newspaper', '뉴스'), ('/settlement', 'receipt', '정산'), ('/liquor', 'wine', '주류'), ('/trains', 'train', 'SRT 예약')] %}
+            <a href="{{ href }}" class="flex items-center justify-center gap-2 min-h-12 px-3 bg-gray-100 dark:bg-dark-card rounded-xl border border-gray-200 dark:border-dark-border hover:border-blue-500 text-sm font-medium">
+                <i data-lucide="{{ icon }}" class="w-4 h-4 text-gray-600 dark:text-gray-300"></i>
+                <span>{{ label }}{% if href == '/trains' and not srt_enabled %} (미운영){% endif %}</span>
             </a>
+            {% endfor %}
+        </div>
+        <button type="button" id="btn-manage-news" class="hidden mt-3 items-center gap-2 min-h-10 px-4 rounded-xl border border-gray-200 dark:border-dark-border text-sm font-medium hover:border-blue-500">
+            <i data-lucide="settings-2" class="w-4 h-4"></i> 뉴스 키워드 관리
+        </button>
+    </section>
+
+    <!-- 3. 서버 상태 · 백업 -->
+    <section aria-labelledby="server-title" class="border-t border-gray-200 dark:border-dark-border pt-6">
+        <div class="flex flex-wrap items-baseline justify-between gap-2 mb-3">
+            <h2 id="server-title" class="text-base font-bold">서버 상태</h2>
+            <span id="last-updated" class="text-xs text-gray-600 dark:text-gray-400">마지막 갱신: -</span>
+        </div>
+        <div class="grid grid-cols-2 md:grid-cols-5 gap-3">
+            {% for id, spark, icon, label in [
+                ('batt-status', 'batt-spark', 'battery', '배터리'),
+                ('sys-temp', 'temp-spark', 'thermometer', '기기 온도'),
+                ('mem-status', 'mem-spark', 'cpu', '메모리'),
+                ('cpu-status', 'cpu-spark', 'zap', 'CPU (Butler)'),
+                ('storage-status', 'storage-spark', 'hard-drive', '저장 공간')
+            ] %}
+            <div class="bg-white dark:bg-dark-card p-3 rounded-xl border border-gray-200 dark:border-dark-border min-w-0"
+                 {% if id == 'cpu-status' %}title="기기 전체 CPU 는 읽을 수 없어 Butler 프로세스가 쓰는 비율을 보여 줍니다"{% endif %}>
+                <h3 class="text-xs font-medium text-gray-600 dark:text-gray-400 flex items-center gap-1">
+                    <i data-lucide="{{ icon }}" class="w-3.5 h-3.5"></i> {{ label }}
+                </h3>
+                <p id="{{ id }}" class="text-base font-bold mt-1">-</p>
+                <p id="{{ id }}-extra" class="text-xs text-gray-600 dark:text-gray-400 truncate">&nbsp;</p>
+                <svg id="{{ spark }}" class="w-full h-6" viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true"></svg>
+            </div>
+            {% endfor %}
+        </div>
+
+        <div id="backup-line" class="hidden mt-3 flex-wrap items-center justify-between gap-3 bg-white dark:bg-dark-card p-3 rounded-xl border border-gray-200 dark:border-dark-border">
+            <p class="text-sm break-keep min-w-0"><b>백업</b> <span id="backup-text" class="text-gray-700 dark:text-gray-300">확인 중...</span></p>
+            <button type="button" id="backup-button" onclick="runBackup()" disabled class="min-h-10 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold disabled:bg-gray-300 disabled:text-gray-700 dark:disabled:bg-dark-border dark:disabled:text-gray-400">지금 백업</button>
         </div>
     </section>
 </div>
 
 <script>
+    // ---- 지금 확인할 일 ----
+    function dueText(days, km) {
+        if (days !== null && days !== undefined) {
+            if (days < 0) return `${-days}일 지남`;
+            return days === 0 ? '오늘' : `${days}일 남음`;
+        }
+        if (km !== null && km !== undefined) return km < 0 ? `${(-km).toLocaleString()}km 지남` : `${km.toLocaleString()}km 남음`;
+        return '';
+    }
+
+    function row(main, sub, badge, urgent) {
+        const color = urgent ? 'text-red-700 dark:text-red-300' : 'text-gray-700 dark:text-gray-300';
+        return `<li class="flex items-start justify-between gap-3">
+            <span class="min-w-0 break-words">${escapeHtml(main)}${sub ? `<span class="block text-xs text-gray-600 dark:text-gray-400">${escapeHtml(sub)}</span>` : ''}</span>
+            <span class="text-xs font-bold whitespace-nowrap ${color}">${escapeHtml(badge)}</span>
+        </li>`;
+    }
+
+    function renderSection(key, section, toRow, emptyText) {
+        const list = document.getElementById('todo-' + key);
+        const note = text => `<li class="text-gray-600 dark:text-gray-400">${escapeHtml(text)}</li>`;
+        if (!section || !section.ok) list.innerHTML = note('불러오지 못했습니다.');
+        else if (!section.items.length) list.innerHTML = note(emptyText);
+        else {
+            const more = section.total - section.items.length;
+            list.innerHTML = section.items.map(toRow).join('') + (more > 0 ? note(`외 ${more}건`) : '');
+        }
+    }
+
+    function showTodo(id) {
+        ['todo-loading', 'todo-guest', 'todo-error', 'todo-cards'].forEach(x =>
+            document.getElementById(x).classList.toggle('hidden', x !== id));
+    }
+
+    async function loadSummary() {
+        try {
+            const session = await fetch('/api/session', { credentials: 'same-origin' });
+            if (session.ok && !(await session.json()).logged_in) { showTodo('todo-guest'); return; }
+            const res = await fetch('/api/home_summary', { credentials: 'same-origin' });
+            if (res.status === 401) { showTodo('todo-guest'); return; }
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            const data = await res.json();
+            renderSection('car', data.car, i => row(
+                `${i.nickname} · ${i.label}`,
+                [i.kind === 'plan' ? '예약' : '점검 예정', i.due_date, i.due_km === null ? '' : `${i.due_km.toLocaleString()}km`].filter(Boolean).join(' · '),
+                dueText(i.remaining_days, i.remaining_km), i.status === 'overdue'), '다가오는 예약·점검이 없습니다.');
+            renderSection('card', data.card, i => row(
+                `${i.issuer} ${i.name}`, `만료 ${i.expiry_ym}`,
+                i.remaining_days < 0 ? '만료됨' : dueText(i.remaining_days), i.remaining_days <= 7), '곧 만료되는 카드가 없습니다.');
+            renderSection('subscription', data.subscription, i => row(
+                i.name, `만료 ${i.end_date}`, dueText(i.remaining_days), i.remaining_days <= 1), '곧 만료되는 구독이 없습니다.');
+            renderSection('bot', data.bot, i => row(i.name, i.reason, i.running ? '가동 중' : '정지', false), '봇 정보가 없습니다.');
+            showTodo('todo-cards');
+            const manage = document.getElementById('btn-manage-news');
+            manage.classList.remove('hidden');
+            manage.classList.add('inline-flex');
+            startBackupLine();
+        } catch (e) {
+            console.error('요약 로드 실패', e);
+            showTodo('todo-error');
+        }
+    }
+
+    // ---- 백업 (로그인한 경우) ----
+    async function loadBackup() {
+        const text = document.getElementById('backup-text');
+        const button = document.getElementById('backup-button');
+        try {
+            const res = await fetch('/api/backup/status', { credentials: 'same-origin' });
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            const data = await res.json();
+            if (!data.configured) {
+                text.textContent = '설정 필요';
+                button.disabled = true;
+                return;
+            }
+            const parts = [data.running ? '실행 중...' : `마지막 성공: ${data.last_success_at || '아직 없음'}`];
+            if (data.last_error && !data.running) parts.push(`최근 실패: ${data.last_error}`);
+            if (data.broken_files.length) parts.push(`손상 파일 ${data.broken_files.length}개`);
+            text.textContent = parts.join(' · ');
+            button.disabled = data.running;
+            if (data.running) setTimeout(loadBackup, 5000);
+        } catch (e) {
+            text.textContent = '상태 확인 불가';
+            button.disabled = true;
+        }
+    }
+
+    function startBackupLine() {
+        const line = document.getElementById('backup-line');
+        line.classList.remove('hidden');
+        line.classList.add('flex');
+        loadBackup();
+    }
+
+    async function runBackup() {
+        const button = document.getElementById('backup-button');
+        button.disabled = true;
+        try {
+            const res = await butlerFetch('/api/backup/run', { method: 'POST' });
+            const data = await res.json();
+            butlerToast(data.message || '백업을 시작하지 못했습니다.', res.ok ? 'success' : 'error');
+        } catch (e) {
+            butlerToast('서버에 연결하지 못했습니다.', 'error');
+        }
+        setTimeout(loadBackup, 2000);
+    }
+
+    // ---- 서버 상태 ----
     function renderSparkline(svgId, values, color) {
         const svg = document.getElementById(svgId);
         if (!svg || !Array.isArray(values) || values.length < 2) return;
         const w = 100, h = 40;
         const step = w / (values.length - 1);
-
-        // 데이터의 실제 최소/최대값을 구해서 y축을 자동 스케일링한다.
-        // (고정 0~100 범위를 쓰면 배터리가 95~100 사이에서만 움직여도
-        //  거의 평평한 직선처럼 보여서 변화가 안 보이는 문제가 있었음)
+        // 실제 최소~최대에 맞춰 세로 눈금을 정합니다(작은 변화도 보이게).
         const min = Math.min(...values);
         const max = Math.max(...values);
-
-        if (min === max) {
-            // 모든 값이 동일한 경우: 분모가 0이 되는 걸 피하고
-            // 세로 중앙에 수평선을 그린다.
-            const midY = (h / 2).toFixed(2);
-            const points = values.map((v, i) => `${(i * step).toFixed(2)},${midY}`).join(' ');
-            svg.innerHTML = `<polyline points="${points}" fill="none" stroke="${color}" stroke-width="2" vector-effect="non-scaling-stroke" />`;
-            return;
-        }
-
-        // 실제 범위 위아래로 10%씩 여백을 줘서 선이 SVG 상/하단 경계에
-        // 딱 붙어 잘리지 않게 한다.
-        const range = max - min;
-        const padding = range * 0.1;
-        const paddedMin = min - padding;
-        const paddedMax = max + padding;
-        const paddedRange = paddedMax - paddedMin;
-
+        const padding = (max - min) * 0.1;
         const points = values.map((v, i) => {
-            const x = (i * step).toFixed(2);
-            const y = (h - ((v - paddedMin) / paddedRange) * h).toFixed(2);
-            return `${x},${y}`;
+            const y = min === max ? h / 2 : h - ((v - min + padding) / (max - min + padding * 2)) * h;
+            return `${(i * step).toFixed(2)},${y.toFixed(2)}`;
         }).join(' ');
         svg.innerHTML = `<polyline points="${points}" fill="none" stroke="${color}" stroke-width="2" vector-effect="non-scaling-stroke" />`;
     }
 
+    // value 가 null 이면 '확인 불가'
+    function setStat(id, value, extra) {
+        const el = document.getElementById(id);
+        el.textContent = value === null ? '확인 불가' : value;
+        document.getElementById(id + '-extra').textContent = value === null ? '\u00a0' : (extra || '\u00a0');
+    }
+
     async function updateStatus() {
+        if (document.visibilityState !== 'visible') return;
         try {
-            // 공개 API: 로그인 없이 호출한다. (401 리다이렉트 경로 없음)
             const res = await fetch('/api/system_status', { credentials: 'same-origin' });
             if (!res.ok) throw new Error('HTTP ' + res.status);
             const data = await res.json();
-            
-            // 1. Battery
-            document.getElementById('batt-status').innerHTML = `${escapeHtml(data.battery.percentage)}% <span class="text-xs font-normal text-gray-400 ml-2">(${escapeHtml(data.battery.status)})</span>`;
-            
-            // 2. Temp
-            document.getElementById('sys-temp').innerText = `${data.battery.temperature}°C`;
-            
-            // 3. RAM
-            document.getElementById('mem-status').innerHTML = `${escapeHtml(data.memory.percentage)}% <span class="text-xs font-normal text-gray-400 ml-2">${escapeHtml(data.memory.used)}/${escapeHtml(data.memory.total)} MB</span>`;
-            
-            // 4. CPU (AP)
-            document.getElementById('cpu-status').innerText = `${data.cpu.percentage}%`;
-            
-            // 5. Storage (HDD)
-            document.getElementById('storage-status').innerHTML = `${escapeHtml(data.storage.percentage)}% <span class="text-xs font-normal text-gray-400 ml-2">${escapeHtml(data.storage.used)}/${escapeHtml(data.storage.total)}</span>`;
-            
-            // 6. Last Updated Time
-            // 주의: #last-updated 엘리먼트가 없으면 여기서 예외가 나면서
-            // 아래 7번(스파크라인)이 통째로 건너뛰어진다. 반드시 null 체크할 것.
-            const lastUpdatedEl = document.getElementById('last-updated');
-            if (lastUpdatedEl && data.last_updated) {
-                lastUpdatedEl.innerText = `Last updated: ${data.last_updated}`;
-            }
+            const history = Array.isArray(data.history) ? data.history : [];
+            const battery = data.battery || {};
+            const memory = data.memory || {};
+            const storage = data.storage || {};
+            const cpu = data.cpu || {};
+            // 수집에 실패하면 서버에는 처음 값(0 / Unknown)이 남아 있습니다.
+            const hasBattery = battery.status !== undefined && !(battery.status === 'Unknown' && !battery.percentage);
+            const hasMemory = !!memory.total;
+            const hasStorage = !!parseFloat(storage.total);
+            const hasCpu = !!cpu.percentage || history.some(h => h.cpu > 0);
 
-            // 7. History sparklines (최근 10분 추이)
-            if (Array.isArray(data.history) && data.history.length > 1) {
-                renderSparkline('batt-spark', data.history.map(h => h.battery), '#3B82F6');
-                renderSparkline('mem-spark', data.history.map(h => h.memory), '#8B5CF6');
-                renderSparkline('cpu-spark', data.history.map(h => h.cpu), '#F97316');
-                renderSparkline('storage-spark', data.history.map(h => h.storage), '#10B981');
-                renderSparkline('temp-spark', data.history.map(h => h.temperature), '#EF4444');
-            }
+            setStat('batt-status', hasBattery ? `${battery.percentage}%` : null, battery.status);
+            setStat('sys-temp', hasBattery && battery.temperature ? `${battery.temperature}°C` : null);
+            setStat('mem-status', hasMemory ? `${memory.percentage}%` : null, `${memory.used}/${memory.total} MB`);
+            setStat('cpu-status', hasCpu ? `${cpu.percentage}%` : null);
+            setStat('storage-status', hasStorage ? `${storage.percentage}%` : null, `${storage.used}/${storage.total}`);
+            if (data.last_updated) document.getElementById('last-updated').textContent = `마지막 갱신: ${data.last_updated}`;
 
+            [['batt-spark', 'battery', '#3B82F6', hasBattery], ['temp-spark', 'temperature', '#EF4444', hasBattery],
+             ['mem-spark', 'memory', '#8B5CF6', hasMemory], ['cpu-spark', 'cpu', '#F97316', hasCpu],
+             ['storage-spark', 'storage', '#10B981', hasStorage]].forEach(([id, key, color, ok]) => {
+                if (ok) renderSparkline(id, history.map(h => h[key]), color);
+            });
         } catch (e) {
-            console.error("Status update failed", e);
+            console.error('Status update failed', e);
+            ['batt-status', 'sys-temp', 'mem-status', 'cpu-status', 'storage-status'].forEach(id => setStat(id, null));
         }
     }
 
-    // Manage News 버튼 클릭 이벤트 (base.html의 전역 함수 호출)
-    document.getElementById('btn-manage-news').addEventListener('click', () => {
-        if (typeof handleManageNews === 'function') {
-            handleManageNews();
-        }
-    });
-
+    document.getElementById('btn-manage-news').addEventListener('click', () => handleManageNews());
+    loadSummary();
     updateStatus();
-    setInterval(updateStatus, 10000); // 10초마다 갱신 (Backend 캐시 주기와 동기화)
+    setInterval(updateStatus, 10000); // 화면이 보일 때 10초마다
+    document.addEventListener('visibilitychange', updateStatus);
 </script>
 {% endblock %}

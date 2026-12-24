@@ -58,20 +58,11 @@ pm2 restart butler
 
 ### 5. "지금 백업" 시험
 
-아직 화면 버튼은 없습니다. PC 브라우저에서 Butler 대시보드에 관리자로 로그인한 뒤, 개발자 도구(F12) 콘솔에서 실행합니다.
+PC 나 휴대폰 브라우저에서 Butler 대시보드에 관리자로 로그인하고 **홈** 화면 아래쪽의 **백업** 줄에서 **지금 백업**을 누릅니다.
+"설정 필요"라고 나오면 4번의 `.env` 세 줄과 재시작을 다시 확인합니다.
 
-```js
-await (await fetch('/api/backup/run', {method: 'POST'})).json()
-```
-
-1~2분 뒤 결과를 확인합니다.
-
-```js
-await (await fetch('/api/backup/status')).json()
-```
-
-- `last_success_at` 에 시각이 나오고 Drive 에 `Butler 백업/butler_날짜_시각.bkp` 가 보이면 성공입니다.
-- `last_error` 가 있으면 그 문구를 확인합니다. `unauthorized` 는 토큰이 서로 다른 경우입니다.
+- 1~2분 뒤 "마지막 성공" 시각이 바뀌고 Drive 에 `Butler 백업/butler_날짜_시각.bkp` 가 보이면 성공입니다.
+- "최근 실패" 문구가 나오면 그 내용을 확인합니다. `unauthorized` 는 토큰이 서로 다른 경우입니다.
 - 처음 성공하면 Discord 상태 채널에 한 번 알림이 옵니다.
 
 **처음 한 번은 아래 복구 방법까지 해 보고 파일이 열리는지 확인하세요.**
@@ -102,6 +93,7 @@ C:\Users\user\butler_pjt\venv312\Scripts\python.exe scripts\restore_backup.py C:
 
 ### S9 에 옮기기 (순서대로)
 
+0. **멈추기 전에 확인**: VWAP 봇을 정지하고(`*_is_running` 이 모두 false), 토스 앱에 미체결 주문이 없는지 봅니다.
 1. **butler 멈춤**: `pm2 stop butler`
 2. **지금 S9 파일 따로 보관**:
    `cd ~/dev_pjt/my_butler && cp -r data ~/butler_data_before_restore && cp -r core/agent_state ~/butler_agent_state_before_restore`
@@ -110,6 +102,12 @@ C:\Users\user\butler_pjt\venv312\Scripts\python.exe scripts\restore_backup.py C:
 4. **`*_is_running` 이 모두 false 인지 확인**: `grep is_running data/vwap_config.json`
 5. **시작**: `pm2 start butler`
 6. **토스 앱에서 보유 주식과 미체결 주문을 확인**합니다. 확인한 뒤에 봇을 다시 켭니다.
+
+## 이상한 백업이나 알림이 보이면
+
+모르는 백업 파일이 Drive 에 있거나 `daily_limit` 알림이 오면 `BACKUP_TOKEN` 을 새로 만듭니다
+(Apps Script 의 스크립트 속성과 S9 `.env` 의 `BACKUP_UPLOAD_TOKEN` 을 같은 새 값으로 바꾸고 butler 재시작).
+휴지통으로 옮겨진 백업은 Drive **휴지통에서 30일 안에** 되살릴 수 있습니다.
 
 ## 백업에 들어가지 않는 것
 

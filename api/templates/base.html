@@ -1,11 +1,35 @@
+{% set nav_items = [
+    ('/', 'home', '홈', false),
+    ('/news', 'newspaper', '뉴스', false),
+    ('/trains', 'train', 'SRT 예약', false),
+    ('/settlement', 'receipt', '정산', false),
+    ('/liquor', 'wine', '주류', false),
+    ('/car', 'car', '내 차', true),
+    ('/card', 'credit-card', '카드', true),
+    ('/vwap/', 'trending-up', '자동매매', true)
+] %}
+{% set ns = namespace(label='') %}
+{% for href, icon, label, locked in nav_items %}
+    {% if request.path == href %}{% set ns.label = label %}{% endif %}
+{% endfor %}
 <!DOCTYPE html>
 <html lang="ko" class="light">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Butler Pro Dashboard</title>
-    <!-- Tailwind CSS CDN -->
-    <script src="https://cdn.tailwindcss.com"></script>
+    <title>{% block title %}{{ ns.label or 'Butler' }} · Butler{% endblock %}</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232563eb'/%3E%3Ctext x='16' y='23' font-family='sans-serif' font-size='19' font-weight='700' text-anchor='middle' fill='white'%3EB%3C/text%3E%3C/svg%3E">
+    <script>
+        // 첫 화면이 그려지기 전에 테마를 적용합니다(깜빡임 방지).
+        (function () {
+            let theme = null;
+            try { theme = localStorage.getItem('theme'); } catch (e) {}
+            if (theme === 'dark' || (!theme && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+                document.documentElement.classList.add('dark');
+            }
+        })();
+    </script>
+    <script src="{{ url_for('static', filename='vendor/tailwindcss-3.4.17.js') }}"></script>
     <script>
         tailwind.config = {
             darkMode: 'class',
@@ -24,7 +48,7 @@
         }
     </script>
     <!-- Lucide Icons -->
-    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="{{ url_for('static', filename='vendor/lucide-1.96.0.min.js') }}"></script>
     <style>
         @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
         body { font-family: 'Inter', sans-serif; }
@@ -89,117 +113,88 @@
     <div id="sidebar-overlay" onclick="closeAllSidebars()" class="fixed inset-0 sidebar-overlay hidden lg:hidden"></div>
 
     <div class="flex h-screen overflow-hidden relative">
-        
+
         <!-- [LEFT] Sidebar -->
         <aside id="left-sidebar" class="fixed inset-y-0 left-0 z-50 w-64 lg:static lg:translate-x-0 -translate-x-full sidebar-transition border-r border-gray-200 dark:border-dark-border bg-white dark:bg-dark-sidebar flex flex-col shadow-2xl lg:shadow-none">
-            <div class="p-6 h-full flex flex-col overflow-y-auto">
-                <div class="flex items-center justify-between mb-8">
-                    <div class="flex items-center gap-3">
-                        <div class="w-10 h-10 bg-blue-600 rounded-xl flex items-center justify-center text-white">
+            <div class="p-4 h-full flex flex-col overflow-y-auto">
+                <div class="flex items-center justify-between mb-4">
+                    <a href="/" class="flex items-center gap-3 min-h-10">
+                        <span class="w-10 h-10 bg-blue-600 rounded-xl flex items-center justify-center text-white">
                             <i data-lucide="bot"></i>
-                        </div>
-                        <h1 class="text-xl font-bold tracking-tight">재승's Butler Pro</h1>
-                    </div>
-                    <button onclick="toggleSidebar('left-sidebar')" class="lg:hidden p-2 hover:bg-gray-100 dark:hover:bg-dark-card rounded-lg">
+                        </span>
+                        <span class="text-lg font-bold tracking-tight">재승's Butler</span>
+                    </a>
+                    <button type="button" onclick="toggleSidebar('left-sidebar')" aria-label="메뉴 닫기" class="lg:hidden w-10 h-10 flex items-center justify-center hover:bg-gray-100 dark:hover:bg-dark-card rounded-lg">
                         <i data-lucide="x" class="w-5 h-5"></i>
                     </button>
                 </div>
 
-                <!-- Search -->
-                <div class="relative mb-6">
-                    <span class="absolute inset-y-0 left-0 pl-3 flex items-center text-gray-400">
-                        <i data-lucide="search" class="w-4 h-4"></i>
-                    </span>
-                    <input type="text" placeholder="Search..." class="w-full pl-10 pr-4 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none">
-                </div>
-
                 <!-- Dark Mode Toggle -->
-                <button onclick="toggleDarkMode()" class="w-full flex items-center justify-between p-3 rounded-lg hover:bg-gray-100 dark:hover:bg-dark-card transition-colors mb-6">
-                    <div class="flex items-center gap-3">
-                        <i data-lucide="moon" class="w-5 h-5 dark:hidden"></i>
-                        <i data-lucide="sun" class="w-5 h-5 hidden dark:block"></i>
-                        <span class="text-sm font-medium">테마 변경</span>
-                    </div>
-                    <div id="theme-indicator" class="w-2 h-2 rounded-full bg-blue-500"></div>
+                <button type="button" onclick="toggleDarkMode()" class="w-full min-h-10 flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-gray-100 dark:hover:bg-dark-card transition-colors mb-2">
+                    <i data-lucide="moon" class="w-5 h-5 dark:hidden"></i>
+                    <i data-lucide="sun" class="w-5 h-5 hidden dark:block"></i>
+                    <span class="text-sm font-medium">테마 변경</span>
                 </button>
 
                 <!-- Navigation -->
-                <nav class="space-y-1 flex-1">
-                    <p class="text-[10px] font-bold text-gray-400 uppercase tracking-widest px-3 mb-2">Pages</p>
-                    <a href="/" class="flex items-center gap-3 p-3 rounded-lg hover:bg-gray-100 dark:hover:bg-dark-card transition-colors group">
-                        <i data-lucide="home" class="w-5 h-5 text-gray-500 group-hover:text-blue-500"></i>
-                        <span class="text-sm font-medium">Home</span>
+                <nav class="space-y-1 flex-1" aria-label="메뉴">
+                    {% for href, icon, label, locked in nav_items %}
+                    {% set active = request.path == href %}
+                    <a href="{{ href }}" {% if active %}aria-current="page"{% endif %} class="flex items-center gap-3 min-h-10 px-3 py-2 rounded-lg transition-colors group {% if active %}bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 font-bold{% else %}hover:bg-gray-100 dark:hover:bg-dark-card font-medium{% endif %}">
+                        <i data-lucide="{{ icon }}" class="w-5 h-5 {% if active %}text-blue-600 dark:text-blue-300{% else %}text-gray-500 dark:text-gray-400 group-hover:text-blue-500{% endif %}"></i>
+                        <span class="text-sm">{{ label }}</span>
+                        {% if href == '/trains' and not srt_enabled %}
+                        <span class="ml-auto text-xs font-medium px-2 py-0.5 rounded-full bg-gray-100 dark:bg-dark-card text-gray-600 dark:text-gray-300">미운영</span>
+                        {% endif %}
+                        {% if locked %}
+                        <span class="nav-lock ml-auto text-gray-500 dark:text-gray-400" title="로그인이 필요합니다">
+                            <i data-lucide="lock" class="w-3.5 h-3.5"></i>
+                            <span class="sr-only">로그인 필요</span>
+                        </span>
+                        {% endif %}
                     </a>
-                    <a href="/news" class="flex items-center gap-3 p-3 rounded-lg hover:bg-gray-100 dark:hover:bg-dark-card transition-colors group">
-                        <i data-lucide="newspaper" class="w-5 h-5 text-gray-500 group-hover:text-blue-500"></i>
-                        <span class="text-sm font-medium">News Room</span>
-                    </a>
-                    <a href="/trains" class="flex items-center gap-3 p-3 rounded-lg hover:bg-gray-100 dark:hover:bg-dark-card transition-colors group">
-                        <i data-lucide="train" class="w-5 h-5 text-gray-500 group-hover:text-blue-500"></i>
-                        <span class="text-sm font-medium">SRT Reservation</span>
-                    </a>
-                    <a href="/settlement" class="flex items-center gap-3 p-3 rounded-lg hover:bg-gray-100 dark:hover:bg-dark-card transition-colors group">
-                        <i data-lucide="receipt" class="w-5 h-5 text-gray-500 group-hover:text-blue-500"></i>
-                        <span class="text-sm font-medium">정산 대시보드</span>
-                    </a>
-                    <a href="/liquor" class="flex items-center gap-3 p-3 rounded-lg hover:bg-gray-100 dark:hover:bg-dark-card transition-colors group">
-                        <i data-lucide="wine" class="w-5 h-5 text-gray-500 group-hover:text-blue-500"></i>
-                        <span class="text-sm font-medium">주류 구매 이력</span>
-                    </a>
-                    <a href="/car" class="flex items-center gap-3 p-3 rounded-lg hover:bg-gray-100 dark:hover:bg-dark-card transition-colors group">
-                        <i data-lucide="car" class="w-5 h-5 text-gray-500 group-hover:text-blue-500"></i>
-                        <span class="text-sm font-medium">내 차</span>
-                    </a>
-                    <a href="/card" class="flex items-center gap-3 p-3 rounded-lg hover:bg-gray-100 dark:hover:bg-dark-card transition-colors group">
-                        <i data-lucide="credit-card" class="w-5 h-5 text-gray-500 group-hover:text-blue-500"></i>
-                        <span class="text-sm font-medium">카드</span>
-                    </a>
-                    <a href="/vwap" class="flex items-center gap-3 p-3 rounded-lg hover:bg-gray-100 dark:hover:bg-dark-card transition-colors group">
-                        <i data-lucide="trending-up" class="w-5 h-5 text-gray-500 group-hover:text-blue-500"></i>
-                        <span class="text-sm font-medium">VWAP 자동매매</span>
-                    </a>
+                    {% endfor %}
                 </nav>
 
-                <div class="p-4 border-t border-gray-200 dark:border-dark-border mt-auto bg-gray-50 dark:bg-dark-card/50 rounded-xl">
-                    <div class="flex items-center gap-3">
-                        <div class="relative">
-                            <div class="w-8 h-8 rounded-full bg-gradient-to-tr from-purple-500 to-blue-500"></div>
-                            <div class="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 bg-green-500 border-2 border-white dark:border-dark-sidebar rounded-full"></div>
-                        </div>
-                        <div>
-                            <p class="text-xs font-bold">S9 Server</p>
-                            <p class="text-[10px] text-green-500">Active</p>
-                        </div>
+                <div class="mt-4 space-y-2 border-t border-gray-200 dark:border-dark-border pt-3">
+                    <div id="session-box" class="flex items-center justify-between gap-2 min-h-10 px-1">
+                        <span id="session-text" class="text-xs text-gray-600 dark:text-gray-300">로그인 상태 확인 중</span>
+                        <a id="login-link" href="/vwap/" class="hidden min-h-10 px-3 items-center text-xs font-bold text-blue-700 dark:text-blue-300 rounded-lg hover:bg-gray-100 dark:hover:bg-dark-card">로그인</a>
+                        <button type="button" id="logout-button" onclick="butlerLogout()" class="hidden min-h-10 px-3 items-center text-xs font-bold text-gray-700 dark:text-gray-200 rounded-lg border border-gray-200 dark:border-dark-border hover:bg-gray-100 dark:hover:bg-dark-card">로그아웃</button>
+                    </div>
+                    <div class="flex items-center gap-2 px-1" role="status">
+                        <span id="server-dot" class="w-2.5 h-2.5 rounded-full bg-gray-400"></span>
+                        <span class="text-xs text-gray-600 dark:text-gray-300">S9 서버: <b id="server-state">확인 중</b></span>
                     </div>
                 </div>
             </div>
         </aside>
 
         <!-- [MIDDLE] Main Content -->
-        <main class="flex-1 overflow-y-auto relative bg-white dark:bg-dark-bg w-full">
-            <header class="sticky top-0 z-30 glass border-b border-gray-200 dark:border-dark-border px-4 lg:px-8 py-4 flex items-center justify-between">
-                <div class="flex items-center gap-4">
-                    <button onclick="toggleSidebar('left-sidebar')" class="p-2 hover:bg-gray-100 dark:hover:bg-dark-card rounded-lg lg:hidden">
+        <main class="flex-1 min-w-0 overflow-y-auto overflow-x-hidden relative bg-white dark:bg-dark-bg w-full">
+            <header class="sticky top-0 z-30 glass border-b border-gray-200 dark:border-dark-border px-4 lg:px-8 py-3 flex items-center justify-between">
+                <div class="flex items-center gap-3">
+                    <button type="button" onclick="toggleSidebar('left-sidebar')" aria-label="메뉴 열기" class="w-10 h-10 flex items-center justify-center hover:bg-gray-100 dark:hover:bg-dark-card rounded-lg lg:hidden">
                         <i data-lucide="menu" class="w-5 h-5"></i>
                     </button>
-                    <h2 class="text-base lg:text-lg font-semibold" id="page-title">{% block page_title %}Dashboard{% endblock %}</h2>
+                    <h1 class="text-base lg:text-lg font-semibold" id="page-title">{% block page_title %}홈{% endblock %}</h1>
                 </div>
             </header>
 
-            <div class="max-w-6xl mx-auto px-4 lg:px-8 py-8 lg:py-12">
+            <div class="max-w-6xl mx-auto px-4 lg:px-8 py-6 lg:py-10">
                 {% block content %}{% endblock %}
             </div>
         </main>
     </div>
 
     <!-- [MODAL] Reusable Modal for Management -->
-    <div id="common-modal" class="fixed inset-0 z-[100] hidden items-center justify-center p-4">
+    <div id="common-modal" class="fixed inset-0 z-[100] hidden items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="modal-title">
         <div class="absolute inset-0 bg-black/60 backdrop-blur-sm" onclick="closeModal()"></div>
-        <div class="relative bg-white dark:bg-dark-sidebar w-full max-w-md rounded-2xl shadow-2xl border border-gray-200 dark:border-dark-border overflow-hidden transform transition-all">
-            <div class="p-6">
-                <div class="flex items-center justify-between mb-6">
+        <div class="relative bg-white dark:bg-dark-sidebar w-full max-w-md max-h-[90vh] flex flex-col rounded-2xl shadow-2xl border border-gray-200 dark:border-dark-border overflow-hidden transform transition-all">
+            <div class="p-5 overflow-y-auto">
+                <div class="flex items-center justify-between mb-4">
                     <h3 id="modal-title" class="text-xl font-bold">제목</h3>
-                    <button onclick="closeModal()" class="p-2 hover:bg-gray-100 dark:hover:bg-dark-card rounded-lg transition-colors">
+                    <button type="button" onclick="closeModal()" aria-label="닫기" class="w-10 h-10 flex items-center justify-center hover:bg-gray-100 dark:hover:bg-dark-card rounded-lg transition-colors">
                         <i data-lucide="x" class="w-5 h-5"></i>
                     </button>
                 </div>
@@ -207,13 +202,130 @@
                     <!-- Dynamic Content -->
                 </div>
             </div>
-            <div id="modal-footer" class="bg-gray-50 dark:bg-dark-card/50 px-6 py-4 flex justify-end gap-3">
+            <div id="modal-footer" class="bg-gray-50 dark:bg-dark-card/50 px-5 py-3 flex justify-end gap-3">
                 <!-- Dynamic Buttons -->
             </div>
         </div>
     </div>
 
+    <!-- 공용 확인창 · 알림 (car/card 화면의 #toast-box 와 겹치지 않는 이름) -->
+    <div id="butler-confirm" class="fixed inset-0 z-[130] hidden items-center justify-center p-4" role="alertdialog" aria-modal="true" aria-labelledby="butler-confirm-message">
+        <div class="absolute inset-0 bg-black/60"></div>
+        <div class="relative w-full max-w-sm bg-white dark:bg-dark-sidebar rounded-2xl border border-gray-200 dark:border-dark-border shadow-2xl p-5">
+            <p id="butler-confirm-message" class="text-sm whitespace-pre-line break-keep"></p>
+            <div class="mt-5 flex justify-end gap-2">
+                <button type="button" id="butler-confirm-cancel" class="min-h-10 px-4 rounded-xl text-sm font-medium border border-gray-200 dark:border-dark-border">취소</button>
+                <button type="button" id="butler-confirm-ok" class="min-h-10 px-4 rounded-xl text-sm font-bold text-white">확인</button>
+            </div>
+        </div>
+    </div>
+    <div id="butler-toast-box" class="fixed bottom-4 inset-x-4 z-[140] flex flex-col items-center gap-2 pointer-events-none" aria-live="polite"></div>
+
     <script>
+        // ---- 공용 알림 · 확인창 ----
+        window.butlerToast = function(message, type) {
+            const colors = { success: 'bg-green-700', error: 'bg-red-700', info: 'bg-gray-900' };
+            const item = document.createElement('div');
+            item.className = 'pointer-events-auto max-w-md w-full sm:w-auto px-4 py-3 rounded-xl text-sm font-medium text-white shadow-lg whitespace-pre-line break-keep ' + (colors[type] || colors.info);
+            if (type === 'error') item.setAttribute('role', 'alert');
+            item.textContent = message;
+            document.getElementById('butler-toast-box').appendChild(item);
+            setTimeout(() => item.remove(), type === 'error' ? 7000 : 4000);
+        };
+
+        // 화면을 새로 고친 뒤에 알림을 보여 줍니다.
+        window.butlerFlash = function(message, type) {
+            try { sessionStorage.setItem('butler_flash', JSON.stringify({ message, type })); } catch (e) {}
+        };
+
+        let confirmQueue = Promise.resolve();
+        // 확인창. 확인이면 true. options: {okText, danger, hideCancel}
+        window.butlerConfirm = function(message, options) {
+            const o = options || {};
+            const ask = () => new Promise(resolve => {
+                const box = document.getElementById('butler-confirm');
+                const ok = document.getElementById('butler-confirm-ok');
+                const cancel = document.getElementById('butler-confirm-cancel');
+                const previous = document.activeElement;
+                document.getElementById('butler-confirm-message').textContent = message;
+                ok.textContent = o.okText || '확인';
+                ok.className = 'min-h-10 px-4 rounded-xl text-sm font-bold text-white ' + (o.danger ? 'bg-red-600 hover:bg-red-700' : 'bg-blue-600 hover:bg-blue-700');
+                cancel.classList.toggle('hidden', !!o.hideCancel);
+                const done = result => {
+                    box.classList.add('hidden');
+                    box.classList.remove('flex');
+                    ok.onclick = cancel.onclick = box.onkeydown = null;
+                    if (previous && previous.focus) previous.focus();
+                    resolve(result);
+                };
+                ok.onclick = () => done(true);
+                cancel.onclick = () => done(false);
+                box.onkeydown = e => {
+                    if (e.key === 'Escape') done(false);
+                    if (e.key === 'Tab') {  // 확인창 밖으로 초점이 나가지 않게
+                        e.preventDefault();
+                        (document.activeElement === ok && !o.hideCancel ? cancel : ok).focus();
+                    }
+                };
+                box.classList.remove('hidden');
+                box.classList.add('flex');
+                (o.hideCancel ? ok : cancel).focus();
+            });
+            confirmQueue = confirmQueue.then(ask);
+            return confirmQueue;
+        };
+
+        // ---- 로그인 상태 · 서버 상태 ----
+        async function refreshSession() {
+            let loggedIn = null;
+            try {
+                const res = await fetch('/api/session', { credentials: 'same-origin' });
+                if (res.ok) loggedIn = !!(await res.json()).logged_in;
+            } catch (e) {}
+            document.getElementById('session-text').textContent =
+                loggedIn === null ? '로그인 상태 확인 불가' : (loggedIn ? '로그인 중' : '로그인 안 됨');
+            const link = document.getElementById('login-link');
+            link.href = butlerLoginUrl();
+            link.classList.toggle('hidden', loggedIn !== false);
+            link.classList.toggle('flex', loggedIn === false);
+            const out = document.getElementById('logout-button');
+            out.classList.toggle('hidden', loggedIn !== true);
+            out.classList.toggle('flex', loggedIn === true);
+            document.querySelectorAll('.nav-lock').forEach(el => el.classList.toggle('hidden', loggedIn === true));
+        }
+
+        window.butlerLogout = async function() {
+            try {
+                const res = await fetch('/vwap/logout', { method: 'POST', credentials: 'same-origin' });
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+                location.reload();
+            } catch (e) {
+                butlerToast('로그아웃하지 못했습니다. 다시 시도해 주세요.', 'error');
+            }
+        };
+
+        async function refreshServerState() {
+            if (document.visibilityState !== 'visible') return;
+            let ok = false;
+            try {
+                ok = (await fetch('/api/system_status', { credentials: 'same-origin' })).ok;
+            } catch (e) {}
+            document.getElementById('server-state').textContent = ok ? '정상' : '연결 안 됨';
+            document.getElementById('server-dot').className = 'w-2.5 h-2.5 rounded-full ' + (ok ? 'bg-green-500' : 'bg-red-500');
+        }
+
+        refreshSession();
+        refreshServerState();
+        setInterval(refreshServerState, 60000);
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') { refreshServerState(); refreshSession(); }
+        });
+        try {
+            const flash = JSON.parse(sessionStorage.getItem('butler_flash') || 'null');
+            sessionStorage.removeItem('butler_flash');
+            if (flash) butlerToast(flash.message, flash.type);
+        } catch (e) {}
+
         // Modal Control
         function openModal(title, bodyHtml, footerHtml = '') {
             const modal = document.getElementById('common-modal');
@@ -260,45 +372,45 @@
                     <div class="space-y-6">
                         <!-- 1. 키워드 추가 -->
                         <div>
-                            <label class="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-2">새 키워드 추가 (Discord 수집용)</label>
+                            <label class="block text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-widest mb-2">새 키워드 추가 (Discord 수집용)</label>
                             <div class="flex gap-2">
-                                <input type="text" id="new-keyword" placeholder="예: 인공지능" class="flex-1 px-4 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none">
+                                <input type="text" id="new-keyword" aria-label="새 키워드" placeholder="예: 인공지능" class="flex-1 px-4 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none">
                                 <button onclick="addKeywordAction()" class="px-4 py-2 bg-blue-600 text-white text-sm font-bold rounded-xl hover:bg-blue-700 transition-colors">추가</button>
                             </div>
                         </div>
 
                         <!-- 2. 그룹 추가 -->
                         <div>
-                            <label class="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-2">새 그룹 생성 (Web 묶어보기용)</label>
+                            <label class="block text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-widest mb-2">새 그룹 생성 (Web 묶어보기용)</label>
                             <div class="flex gap-2">
-                                <input type="text" id="new-group-name" placeholder="예: QUANTUM" class="flex-1 px-4 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none">
-                                <button onclick="addGroupAction()" class="px-4 py-2 bg-green-600 text-white text-sm font-bold rounded-xl hover:bg-green-700 transition-colors">그룹 생성</button>
+                                <input type="text" id="new-group-name" aria-label="새 그룹 이름" placeholder="예: QUANTUM" class="flex-1 px-4 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none">
+                                <button onclick="addGroupAction()" class="px-4 py-2 bg-green-700 text-white text-sm font-bold rounded-xl hover:bg-green-800 transition-colors">그룹 생성</button>
                             </div>
                         </div>
 
                         <!-- 3. 계층형 목록 -->
                         <div>
-                            <label class="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-2">키워드 및 그룹 구성</label>
+                            <label class="block text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-widest mb-2">키워드 및 그룹 구성</label>
                             <div id="kw-manage-list" class="max-h-64 overflow-y-auto space-y-4 pr-2 custom-scrollbar">
                                 <!-- Groups -->
                                 ${Object.keys(groups).map(g => `
                                     <div class="p-3 bg-blue-50/50 dark:bg-blue-900/10 rounded-xl border border-blue-100 dark:border-blue-800/30">
                                         <div class="flex items-center justify-between mb-2">
                                             <span class="text-sm font-bold text-blue-600 dark:text-blue-400 uppercase">${esc(g)}</span>
-                                            <button data-act="delete-group" data-group="${esc(g)}" class="p-1 text-gray-400 hover:text-red-500">
+                                            <button data-act="delete-group" data-group="${esc(g)}" aria-label="${esc(g)} 그룹 삭제" class="min-w-10 min-h-10 flex items-center justify-center text-gray-500 dark:text-gray-400 hover:text-red-600">
                                                 <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
                                             </button>
                                         </div>
                                         <div class="flex flex-wrap gap-2">
                                             ${groups[g].map(m => `
-                                                <span class="inline-flex items-center gap-1 px-2 py-1 bg-white dark:bg-dark-card rounded-lg text-[11px] border border-blue-200 dark:border-blue-800">
+                                                <span class="inline-flex items-center gap-1 px-2 py-1 bg-white dark:bg-dark-card rounded-lg text-xs border border-blue-200 dark:border-blue-800">
                                                     ${esc(m)}
-                                                    <button data-act="remove-from-group" data-group="${esc(g)}" data-keyword="${esc(m)}" class="text-gray-400 hover:text-red-500">
+                                                    <button data-act="remove-from-group" data-group="${esc(g)}" data-keyword="${esc(m)}" aria-label="${esc(m)} 그룹에서 빼기" class="min-w-10 min-h-10 flex items-center justify-center text-gray-500 dark:text-gray-400 hover:text-red-600">
                                                         <i data-lucide="x" class="w-2.5 h-2.5"></i>
                                                     </button>
                                                 </span>
                                             `).join('')}
-                                            <select data-act="add-to-group" data-group="${esc(g)}" class="px-2 py-1 bg-white dark:bg-dark-card text-[11px] border border-dashed border-gray-300 dark:border-dark-border rounded-lg outline-none cursor-pointer hover:border-blue-500">
+                                            <select data-act="add-to-group" data-group="${esc(g)}" aria-label="${esc(g)} 그룹에 키워드 연결" class="min-h-10 px-2 py-1 bg-white dark:bg-dark-card text-xs border border-dashed border-gray-300 dark:border-dark-border rounded-lg outline-none cursor-pointer hover:border-blue-500">
                                                 <option value="">+ 키워드 연결</option>
                                                 ${allKeywords.filter(k => !keywordToGroup[k.toLowerCase()]).map(k => `<option value="${esc(k)}">${esc(k)}</option>`).join('')}
                                             </select>
@@ -308,12 +420,12 @@
 
                                 <!-- Unassigned Keywords -->
                                 <div>
-                                    <p class="text-[10px] font-bold text-gray-400 mb-2">그룹 미지정 키워드</p>
+                                    <p class="text-xs font-bold text-gray-500 dark:text-gray-400 mb-2">그룹 미지정 키워드</p>
                                     <div class="flex flex-wrap gap-2">
                                         ${allKeywords.filter(k => !keywordToGroup[k.toLowerCase()]).map(kw => `
                                             <div class="flex items-center gap-2 px-3 py-1.5 bg-gray-50 dark:bg-dark-card/50 rounded-xl border border-gray-100 dark:border-dark-border group">
                                                 <span class="text-sm font-medium">${esc(kw)}</span>
-                                                <button data-act="delete-keyword" data-keyword="${esc(kw)}" class="p-1 text-gray-400 hover:text-red-500 transition-colors">
+                                                <button data-act="delete-keyword" data-keyword="${esc(kw)}" aria-label="${esc(kw)} 키워드 삭제" class="min-w-10 min-h-10 flex items-center justify-center text-gray-500 dark:text-gray-400 hover:text-red-600 transition-colors">
                                                     <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
                                                 </button>
                                             </div>
@@ -340,7 +452,7 @@
                     sel.addEventListener('change', () => addToGroupAction(sel.dataset.group, sel.value));
                 });
             } catch (e) {
-                alert("정보를 불러오는데 실패했습니다.");
+                butlerToast('정보를 불러오지 못했습니다.', 'error');
             }
         };
 
@@ -359,11 +471,11 @@
                     input.value = '';
                     handleManageNews();
                 }
-            } catch (e) { alert("연결 에러"); }
+            } catch (e) { butlerToast('서버에 연결하지 못했습니다.', 'error'); }
         };
 
         window.deleteGroupAction = async function(group_name) {
-            if (!confirm(`'${group_name}' 그룹을 삭제하시겠습니까? (키워드는 삭제되지 않습니다)`)) return;
+            if (!await butlerConfirm(`'${group_name}' 그룹을 삭제할까요? (키워드는 삭제되지 않습니다)`, { okText: '삭제', danger: true })) return;
             try {
                 const res = await butlerFetch('/api/keyword_groups', {
                     method: 'DELETE',
@@ -373,7 +485,7 @@
                 if ((await res.json()).status === 'success') {
                     handleManageNews();
                 }
-            } catch (e) { alert("연결 에러"); }
+            } catch (e) { butlerToast('서버에 연결하지 못했습니다.', 'error'); }
         };
 
         window.addToGroupAction = async function(group_name, keyword) {
@@ -394,7 +506,7 @@
                         handleManageNews();
                     }
                 }
-            } catch (e) { alert("연결 에러"); }
+            } catch (e) { butlerToast('서버에 연결하지 못했습니다.', 'error'); }
         };
 
         window.removeFromGroupAction = async function(group_name, keyword) {
@@ -411,7 +523,7 @@
                 if ((await res.json()).status === 'success') {
                     handleManageNews();
                 }
-            } catch (e) { alert("연결 에러"); }
+            } catch (e) { butlerToast('서버에 연결하지 못했습니다.', 'error'); }
         };
 
         window.addKeywordAction = async function() {
@@ -430,13 +542,13 @@
                     input.value = '';
                     handleManageNews(); // UI 갱신
                 } else {
-                    alert("추가 실패: " + (result.reason || "알 수 없는 오류"));
+                    butlerToast('추가하지 못했습니다: ' + (result.reason || '알 수 없는 오류'), 'error');
                 }
-            } catch (e) { alert("서버 연결 에러"); }
+            } catch (e) { butlerToast('서버에 연결하지 못했습니다.', 'error'); }
         };
 
         window.deleteKeywordAction = async function(keyword) {
-            if (!confirm(`'${keyword}' 키워드를 삭제하시겠습니까?`)) return;
+            if (!await butlerConfirm(`'${keyword}' 키워드를 삭제할까요?`, { okText: '삭제', danger: true })) return;
 
             try {
                 const res = await butlerFetch('/api/keywords', {
@@ -448,9 +560,9 @@
                 if (result.status === 'success') {
                     handleManageNews(); // UI 갱신
                 } else {
-                    alert("삭제 실패: " + (result.reason || "알 수 없는 오류"));
+                    butlerToast('삭제하지 못했습니다: ' + (result.reason || '알 수 없는 오류'), 'error');
                 }
-            } catch (e) { alert("서버 연결 에러"); }
+            } catch (e) { butlerToast('서버에 연결하지 못했습니다.', 'error'); }
         };
 
         // Init Lucide Icons
@@ -460,11 +572,6 @@
         function toggleDarkMode() {
             const isDark = document.documentElement.classList.toggle('dark');
             localStorage.setItem('theme', isDark ? 'dark' : 'light');
-        }
-
-        if (localStorage.getItem('theme') === 'dark' || 
-            (!localStorage.getItem('theme') && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
-            document.documentElement.classList.add('dark');
         }
 
         // Sidebar Control
@@ -495,7 +602,6 @@
         }
 
         window.onload = () => {
-            if (typeof updateStatus === 'function') updateStatus(); // 상태 정보 먼저 호출 (Home 페이지 전용)
             if (window.innerWidth >= 1024) {
                 document.getElementById('left-sidebar').classList.remove('-translate-x-full');
             }

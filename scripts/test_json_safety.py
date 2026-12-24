@@ -133,6 +133,41 @@ def test_liquor():
     check("동시에 추가해도 50건 모두 저장", not errors and len(lm.load_purchases()) == 50, (errors[:1], len(lm.load_purchases())))
 
 
+def test_undo_recovery():
+    print("\n1-2. 되돌리기: 깨진 사본 · 복구 중 저장 실패")
+    folder = os.path.dirname(lm.LIQUOR_FILE)
+    for name in os.listdir(folder):
+        if "before_replace" in name:
+            os.remove(os.path.join(folder, name))
+    good = os.path.join(folder, "liquor_purchases.before_replace_20260101_000000.json")
+    write(good, b'{"liquor_purchases": [{"id": "old"}]}')
+    write(os.path.join(folder, "liquor_purchases.before_replace_20260102_000000.json"), BROKEN)
+    write(lm.LIQUOR_FILE, b'{"liquor_purchases": [{"id": "now"}]}')
+    status, info = lm.undo_replace()
+    check("깨진 최신 사본은 건너뛰고 다음 정상 사본", status == 200 and info["available"] and info["restored_count"] == 1
+          and info["snapshot_at"].startswith("2026-01-01"), info)
+
+    write(lm.LIQUOR_FILE, BROKEN)
+    client = fa.app.test_client()
+    client.set_cookie("vwap_session", VwapCrypto.generate_session_token("admin"))
+    shown = client.post("/api/liquor_purchases/undo_replace", json={}).get_json()
+    check("본 파일이 깨졌으면 건수는 0 이 아니라 없음", shown["current_count"] is None, shown)
+    with mock.patch.object(lm, "_write_file", side_effect=OSError("disk")):
+        r = client.post("/api/liquor_purchases/undo_replace",
+                        json={"dry_run": False, "snapshot_id": shown["snapshot_id"]})
+        status, body = lm.import_csv(CSV, False, "replace")
+    check("복구 중 저장 실패는 503, 본 파일 그대로", (r.status_code, status) == (503, 503)
+          and read(lm.LIQUOR_FILE) == BROKEN and client.get("/api/liquor_purchases").status_code == 503,
+          (r.status_code, status))
+
+    os.remove(good)
+    status, info = lm.undo_replace()
+    status2, body = lm.undo_replace(dry_run=False, snapshot_id="x")
+    check("정상 사본이 없으면 '되돌릴 목록이 없습니다'", info["available"] is False and status2 == 404
+          and body["message"] == "되돌릴 목록이 없습니다.", (info, body))
+    os.remove(lm.LIQUOR_FILE)
+
+
 def test_config_json():
     print("\n2. 설정 JSON")
     path = os.path.join(TMP, "keywords.json")
@@ -209,7 +244,7 @@ def test_sync_excludes():
 
 
 def main():
-    for fn in (test_liquor, test_config_json, test_keyword_groups, test_subscription_save,
+    for fn in (test_liquor, test_undo_recovery, test_config_json, test_keyword_groups, test_subscription_save,
                test_replace_and_ignore, test_sync_excludes):
         try:
             fn()

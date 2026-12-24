@@ -144,8 +144,12 @@ def _download(doc_id, gid, cancel):
                     location = response.headers.get("Location", "")
                     if _has_unsafe_characters(location):
                         raise SheetError("시트가 허용되지 않은 주소로 이동시켜 가져오기를 멈췄습니다.")
-                    url = urljoin(url, location)
-                    if urlsplit(url).hostname == "accounts.google.com":  # 비공개 시트의 로그인 이동
+                    try:
+                        url = urljoin(url, location)
+                        host = urlsplit(url).hostname
+                    except ValueError:  # 형식이 잘못된 주소
+                        raise SheetError("시트가 허용되지 않은 주소로 이동시켜 가져오기를 멈췄습니다.") from None
+                    if host == "accounts.google.com":  # 비공개 시트의 로그인 이동
                         raise SheetError(PRIVATE_MESSAGE, 400)
                     if not _allowed_url(url):
                         raise SheetError("시트가 허용되지 않은 주소로 이동시켜 가져오기를 멈췄습니다.")

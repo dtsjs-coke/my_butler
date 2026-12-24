@@ -89,13 +89,18 @@ def save_purchases(records: list, dismissed_merge_pairs=None) -> None:
     current = _read_data()
     if dismissed_merge_pairs is None:
         dismissed_merge_pairs = current.get("dismissed_merge_pairs") or []
+    backup_purchases()
+    _write_file(records, dismissed_merge_pairs)
+
+
+def _write_file(records: list, dismissed_merge_pairs: list) -> None:
+    """원자적 쓰기. 손상 파일 복구처럼 지금 파일을 읽지 않고 바꿀 때도 씁니다."""
     payload = {
         "version": 1,
         "liquor_purchases": records,
         "dismissed_merge_pairs": dismissed_merge_pairs,
     }
     os.makedirs(os.path.dirname(LIQUOR_FILE), exist_ok=True)
-    backup_purchases()
     tmp_path = LIQUOR_FILE + ".tmp"
     with open(tmp_path, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, indent=4)
@@ -134,6 +139,9 @@ def backup_purchases() -> None:
 SNAPSHOT_KEEP = 5
 _SNAPSHOT_RE = re.compile(r"^liquor_purchases\.before_replace_(\d{8}_\d{6})(?:_(\d+))?\.json$")
 SNAPSHOT_FAILED_MESSAGE = "지금 목록의 사본을 만들지 못해 바꾸지 않았습니다. 저장 공간을 확인해 주세요."
+NO_SNAPSHOT_MESSAGE = "되돌릴 목록이 없습니다."
+SNAPSHOT_CHANGED_MESSAGE = "확인하는 사이에 되돌릴 목록이 바뀌었습니다. 다시 눌러 주세요."
+RECOVERY_SAVE_MESSAGE = "목록을 저장하지 못했습니다. 파일은 그대로입니다. 저장 공간을 확인해 주세요."
 
 
 def _list_snapshots() -> list:
@@ -151,14 +159,38 @@ def _list_snapshots() -> list:
     return sorted(found)
 
 
+def _file_hash(path):
+    try:
+        with open(path, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+    except OSError:
+        return None
+
+
+def _records_of(path):
+    """파일의 구매 목록. 읽을 수 없으면 None."""
+    try:
+        return _read_data(path).get("liquor_purchases") or []
+    except LiquorFileError:
+        return None
+
+
 def _save_snapshot() -> None:
-    """지금 파일을 시각이 붙은 이름으로 남깁니다. 실패하면 OSError."""
+    """지금 파일을 시각이 붙은 이름으로 남깁니다. 실패하면 OSError.
+
+    같은 내용의 사본이 이미 있으면 새로 만들지 않고 그 사본을 가장 최근 것으로 옮깁니다."""
     if not os.path.exists(LIQUOR_FILE):
         return
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     same = [number for when, number, _ in _list_snapshots() if when == stamp]
     suffix = f"_{max(same) + 1}" if same else ""  # 같은 초에 또 남길 때
     path = os.path.join(os.path.dirname(LIQUOR_FILE), f"liquor_purchases.before_replace_{stamp}{suffix}.json")
+    records = _records_of(LIQUOR_FILE)
+    existing = [old for _, _, old in _list_snapshots() if records is not None and _records_of(old) == records]
+    if existing:
+        if existing[-1] != _list_snapshots()[-1][2]:
+            os.replace(existing[-1], path)
+        return
     shutil.copyfile(LIQUOR_FILE, path + ".tmp")
     os.replace(path + ".tmp", path)
     for _, _, old in _list_snapshots()[:-SNAPSHOT_KEEP]:
@@ -172,49 +204,72 @@ def _snapshot_failed():
     return 500, {"status": "failed", "reason": "backup_failed", "message": SNAPSHOT_FAILED_MESSAGE}
 
 
-def _move_corrupt_file() -> None:
-    """손상 파일은 지우지 않고 다른 이름으로 보관."""
-    os.replace(LIQUOR_FILE, f"{LIQUOR_FILE}.corrupt-{datetime.now():%Y%m%d-%H%M%S-%f}")
+def _replace_corrupt_file(records: list, dismissed_merge_pairs: list):
+    """손상 파일은 다른 이름으로 복사해 두고 새 목록을 씁니다. 실패하면 (503, 응답), 성공하면 None.
+
+    본 파일을 먼저 옮기지 않으므로 저장에 실패해도 '0건'으로 보이지 않습니다."""
+    try:
+        shutil.copyfile(LIQUOR_FILE, f"{LIQUOR_FILE}.corrupt-{datetime.now():%Y%m%d-%H%M%S-%f}")
+        _write_file(records, dismissed_merge_pairs)
+    except OSError as e:
+        print(f"[Liquor Recovery Error] {type(e).__name__}")
+        return 503, {"status": "failed", "reason": "save_failed", "message": RECOVERY_SAVE_MESSAGE}
+    return None
+
+
+def _undo_target(current):
+    """되돌릴 사본 (시각, 경로, 내용). 읽을 수 없거나 지금 목록과 같은 사본은 건너뜁니다. 없으면 None."""
+    for stamp, _, path in reversed(_list_snapshots()):
+        try:
+            data = _read_data(path)
+        except LiquorFileError:
+            continue
+        if current is not None and (data.get("liquor_purchases") or []) == current:
+            continue
+        if data:
+            return stamp, path, data
+    return None
 
 
 @_locked
-def undo_replace(dry_run: bool = True):
-    """가장 최근 '교체 직전 사본'으로 되돌립니다. 반환: (http_status, response_dict)."""
-    snapshots = _list_snapshots()
-    if not snapshots:
-        if dry_run:
-            return 200, {"status": "success", "dry_run": True, "available": False}
-        message = "되돌릴 사본이 없습니다."
-        return 404, {"status": "failed", "reason": "no_snapshot", "message": message}
-    stamp, _, path = snapshots[-1]
-    snapshot = _read_data(path)
-    records = snapshot.get("liquor_purchases") or []
-    corrupted = False
+def undo_replace(dry_run: bool = True, snapshot_id: str = None):
+    """가장 최근의 정상 '교체 직전 사본'으로 되돌립니다. 반환: (http_status, response_dict).
+
+    실행에는 미리보기가 준 snapshot_id 가 필요하며, 대상이 달라졌으면 409."""
     try:
         current = load_purchases()
     except LiquorFileError:
-        current, corrupted = [], True
+        current = None
+    target = _undo_target(current)
+    if target is None:
+        if dry_run:
+            return 200, {"status": "success", "dry_run": True, "available": False}
+        return 404, {"status": "failed", "reason": "no_snapshot", "message": NO_SNAPSHOT_MESSAGE}
+    stamp, path, snapshot = target
+    records = snapshot.get("liquor_purchases") or []
+    digest = _file_hash(path)
     body = {
         "status": "success",
         "dry_run": dry_run,
         "available": True,
+        "snapshot_id": digest,
         "snapshot_at": datetime.strptime(stamp, "%Y%m%d_%H%M%S").strftime("%Y-%m-%d %H:%M:%S"),
-        "current_count": len(current),
+        "current_count": None if current is None else len(current),
         "restored_count": len(records),
     }
     if dry_run:
         return 200, body
-    pairs = None  # 지금 파일의 '병합 안 함' 목록은 그대로 둠
+    if snapshot_id != digest:
+        return 409, {"status": "failed", "reason": "snapshot_changed", "message": SNAPSHOT_CHANGED_MESSAGE}
+    if current is None:
+        failed = _replace_corrupt_file(records, snapshot.get("dismissed_merge_pairs") or [])
+        return failed or (200, body)
     try:
-        if corrupted:
-            _move_corrupt_file()
-            pairs = snapshot.get("dismissed_merge_pairs") or []
-        else:
-            _save_snapshot()  # 되돌리기 전 목록도 남겨 다시 되돌릴 수 있게
+        _save_snapshot()  # 되돌리기 전 목록도 남겨 다시 되돌릴 수 있게
     except OSError as e:
         print(f"[Liquor Snapshot Error] {type(e).__name__}")
         return _snapshot_failed()
-    save_purchases(records, pairs)
+    save_purchases(records)  # 지금 파일의 '병합 안 함' 목록은 그대로 둠
     return 200, body
 
 
@@ -857,9 +912,7 @@ def import_csv(file_bytes: bytes, dry_run: bool, mode: str,
         total_after = base_count + parsed
     else:
         if mode == "replace":
-            if corrupted:
-                _move_corrupt_file()
-            else:
+            if not corrupted:
                 try:
                     _save_snapshot()
                 except OSError as e:
@@ -869,7 +922,12 @@ def import_csv(file_bytes: bytes, dry_run: bool, mode: str,
         else:
             base_records = existing_records
         final_records = base_records + to_import
-        save_purchases(final_records)
+        if corrupted:
+            failed = _replace_corrupt_file(final_records, [])
+            if failed:
+                return failed
+        else:
+            save_purchases(final_records)
         imported = parsed
         total_after = len(final_records)
 

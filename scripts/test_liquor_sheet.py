@@ -283,20 +283,34 @@ def test_snapshots():
     check("미리보기: 시각·건수만, 저장 안 함", info["dry_run"] is True and info["available"] is True
           and (info["current_count"], info["restored_count"]) == (5, 7) and len(info["snapshot_at"]) == 19
           and len(lm.load_purchases()) == 5 and len(snapshots()) == 1, info)
-    client.post("/api/liquor_purchases/undo_replace", json={"dry_run": False})
+    r = client.post("/api/liquor_purchases/undo_replace", json={"dry_run": False, "snapshot_id": "x"})
+    check("보여 준 사본과 다르면 409, 저장 안 함", r.status_code == 409 and len(lm.load_purchases()) == 5, r.get_json())
+
+    def undo():
+        shown = client.post("/api/liquor_purchases/undo_replace", json={}).get_json()
+        return client.post("/api/liquor_purchases/undo_replace",
+                           json={"dry_run": False, "snapshot_id": shown.get("snapshot_id")})
+
+    undo()
     check("되돌리기: 7건, '병합 안 함'은 유지", len(lm.load_purchases()) == 7
           and lm.load_dismissed_pairs() == [["a", "b"]] and len(snapshots()) == 2)
-    client.post("/api/liquor_purchases/undo_replace", json={"dry_run": False})
+    undo()
     check("다시 되돌리면 교체 뒤 목록(메모 포함)", len(lm.load_purchases()) == 5 and lm.load_purchases()[0]["note"] == "메모")
 
+    undo()
+    undo()
+    check("오가며 되돌려도 같은 내용의 사본은 늘지 않음",
+          len(snapshots()) == 2 and len({read_bytes(p) for p in snapshots()}) == 2, len(snapshots()))
+
     for i in range(8):
-        lm.import_csv(five, False, "replace")
+        lm.import_csv(csv_bytes(("2026-01-01", "술0", 100 + i)), False, "replace")
     check("사본은 최근 5개", len(snapshots()) == lm.SNAPSHOT_KEEP, len(snapshots()))
 
     current = read_bytes(lm.LIQUOR_FILE)
     with mock.patch.object(lm.shutil, "copyfile", side_effect=OSError("disk")), contextlib.redirect_stdout(io.StringIO()):
         status, body = lm.import_csv(csv_bytes(("2026-01-01", "새술", 1)), False, "replace")
-        status2, _ = lm.undo_replace(dry_run=False)
+        shown = lm.undo_replace()[1]
+        status2, _ = lm.undo_replace(dry_run=False, snapshot_id=shown["snapshot_id"])
     check("사본을 못 만들면 교체·되돌리기 중단", (status, status2, body["reason"]) == (500, 500, "backup_failed")
           and read_bytes(lm.LIQUOR_FILE) == current, (status, status2))
 
@@ -354,6 +368,7 @@ def test_changed_after_preview():
 def test_unsafe_and_slow():
     print("\n4-5. 이동 주소 · 전체 시간 상한")
     for label, location in (("P1: 역슬래시", "https://other.example\\.googleusercontent.com/x"),
+                            ("형식 오류", "https://[abc"),
                             ("공백", "https://docs.google.com/a b"), ("제어문자", "https://docs.google.com/a\tb")):
         result, calls, _ = fetch(redirect(location), Response(body=b"x"))
         check(f"이동 주소 거부: {label}", isinstance(result, ls.SheetError) and len(calls) == 1, result)

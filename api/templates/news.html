@@ -1,10 +1,12 @@
 {% extends "base.html" %}
 
-{% block page_title %}News Room{% endblock %}
+{% block page_title %}뉴스{% endblock %}
 
 {% block content %}
 {% macro render_news_card(n) %}
-    {% set card_link = n.get('link', n.get('naver_link', '')) %}
+    {% set raw_link = (n.get('link', n.get('naver_link', '')) or '') | string | trim %}
+    {# http(s) 주소만 링크로 씁니다(javascript: 등 차단) #}
+    {% set card_link = raw_link if (raw_link | lower).startswith(('http://', 'https://')) else '' %}
     <!-- News Card -->
     <div class="group relative bg-white dark:bg-dark-card p-4 rounded-xl border border-gray-100 dark:border-dark-border shadow-sm hover:border-blue-500 dark:hover:border-blue-500 transition-all duration-200" data-card-link="{{ card_link }}">
         <div class="flex items-start justify-between gap-4">
@@ -12,32 +14,32 @@
                 <!-- Meta Info -->
                 <div class="flex items-center gap-3 mb-2">
                     {% set display_date = n.get('date', n.get('pub_date', '시간 정보 없음')) %}
-                    <span class="news-date-formatted text-[10px] font-bold text-gray-400" data-time="{{ display_date }}">
+                    <span class="news-date-formatted text-xs font-bold text-gray-500 dark:text-gray-400" data-time="{{ display_date }}">
                         {{ display_date[:16] if display_date else '시간 정보 없음' }}
                     </span>
                     
-                    <span class="latest-badge hidden flex items-center gap-1 px-1.5 py-0.5 bg-red-100 dark:bg-red-900/30 text-red-600 text-[9px] font-black rounded shadow-sm" data-time="{{ display_date }}">
+                    <span class="latest-badge hidden flex items-center gap-1 px-1.5 py-0.5 bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300 text-xs font-black rounded shadow-sm" data-time="{{ display_date }}">
                         <i data-lucide="zap" class="w-2.5 h-2.5"></i> LATEST
                     </span>
                 </div>
                 
-                <h4 class="text-base font-semibold leading-snug mb-3 group-hover:text-blue-600 transition-colors truncate-2-lines">
+                <h4 class="text-base font-semibold leading-snug mb-3 break-words group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors truncate-2-lines">
                     {{ n.title }}
                 </h4>
 
-                <div class="flex items-center justify-between mt-4">
-                    <div class="flex items-center gap-2 text-[11px] text-gray-500">
+                <div class="flex flex-wrap items-center justify-between gap-2 mt-4">
+                    <div class="flex items-center gap-2 text-xs text-gray-500">
                         <i data-lucide="building-2" class="w-3 h-3"></i>
                         <span class="font-bold text-gray-700 dark:text-gray-300">{{ n.get('publisher', '언론사') }}</span>
                     </div>
                     <div class="flex items-center gap-1">
-                        <button type="button" class="news-bookmark-btn p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-dark-border transition-colors" data-link="{{ card_link }}" title="북마크">
+                        <button type="button" class="news-bookmark-btn w-10 h-10 flex items-center justify-center rounded-lg hover:bg-gray-100 dark:hover:bg-dark-border transition-colors" data-link="{{ card_link }}" title="북마크" aria-label="북마크">
                             <i data-lucide="star" class="w-3.5 h-3.5"></i>
                         </button>
-                        <button type="button" class="news-read-btn p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-dark-border transition-colors" data-link="{{ card_link }}" title="읽음 표시">
+                        <button type="button" class="news-read-btn w-10 h-10 flex items-center justify-center rounded-lg hover:bg-gray-100 dark:hover:bg-dark-border transition-colors" data-link="{{ card_link }}" title="읽음 표시" aria-label="읽음 표시">
                             <i data-lucide="check" class="w-3.5 h-3.5"></i>
                         </button>
-                        <a href="{{ card_link if card_link else '#' }}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-gray-900 dark:bg-blue-600 text-white text-[11px] font-bold rounded-lg hover:bg-blue-700 transition-colors shadow-sm cursor-pointer z-10 relative">
+                        <a href="{{ card_link if card_link else '#' }}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 min-h-10 px-3 bg-gray-900 dark:bg-blue-600 text-white text-xs font-bold rounded-lg hover:bg-blue-700 transition-colors shadow-sm cursor-pointer z-10 relative">
                             <span>뉴스 바로가기</span>
                             <i data-lucide="external-link" class="w-3 h-3"></i>
                         </a>
@@ -48,33 +50,32 @@
     </div>
 {% endmacro %}
 
-<div class="space-y-10">
+<div class="space-y-8">
     <!-- Header -->
-    <header class="flex items-end justify-between border-b border-gray-200 dark:border-dark-border pb-6">
+    <header class="flex flex-col gap-4 border-b border-gray-200 dark:border-dark-border pb-5">
         <div>
-            <h2 class="text-3xl font-bold tracking-tight">뉴스룸</h2>
-            <p class="text-gray-500 mt-2">S9 서버에서 그룹화되어 수집된 뉴스입니다.</p>
+            <h2 class="text-2xl lg:text-3xl font-bold tracking-tight">뉴스룸</h2>
+            <p class="text-sm text-gray-600 dark:text-gray-300 mt-1 break-keep">S9 서버에서 그룹화되어 수집된 뉴스입니다.</p>
         </div>
-        <div class="flex items-center gap-3">
-            <div class="relative">
-                <i data-lucide="search" class="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"></i>
-                <input type="text" id="news-search-input" oninput="filterNewsCards()" placeholder="제목/언론사 검색"
-                    class="pl-8 pr-3 py-2 bg-white dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-xl text-xs focus:outline-none focus:border-blue-500 w-44" />
+        <div class="flex flex-wrap items-center gap-2">
+            <div class="relative w-full sm:w-56">
+                <i data-lucide="search" class="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 dark:text-gray-400"></i>
+                <input type="search" id="news-search-input" oninput="filterNewsCards()" placeholder="제목/언론사 검색" aria-label="제목 또는 언론사 검색"
+                    class="w-full min-h-10 pl-9 pr-3 bg-white dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-xl text-sm focus:outline-none focus:border-blue-500" />
             </div>
-            <select id="news-group-filter" onchange="filterNewsCards()"
-                class="px-3 py-2 bg-white dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-xl text-xs font-bold">
+            <select id="news-group-filter" onchange="filterNewsCards()" aria-label="그룹 선택"
+                class="min-h-10 px-3 bg-white dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-xl text-sm">
                 <option value="">전체 그룹</option>
             </select>
-            <select id="news-sort-select" onchange="sortNewsCards()"
-                class="px-3 py-2 bg-white dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-xl text-xs font-bold">
+            <select id="news-sort-select" onchange="sortNewsCards()" aria-label="정렬 순서"
+                class="min-h-10 px-3 bg-white dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-xl text-sm">
                 <option value="latest">최신순</option>
                 <option value="oldest">오래된순</option>
             </select>
-            <button onclick="handleManageNews()" class="flex items-center gap-2 px-4 py-2 bg-white dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-xl text-xs font-bold hover:border-blue-500 transition-all shadow-sm">
-                <i data-lucide="settings-2" class="w-3.5 h-3.5"></i>
+            <button type="button" onclick="handleManageNews()" class="flex items-center gap-2 min-h-10 px-4 bg-white dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-xl text-sm font-bold hover:border-blue-500 transition-all shadow-sm">
+                <i data-lucide="settings-2" class="w-4 h-4"></i>
                 <span>키워드 관리</span>
             </button>
-            <span class="px-3 py-1 bg-blue-50 dark:bg-blue-900/20 text-blue-600 text-[10px] font-bold rounded-full border border-blue-100 dark:border-blue-800 uppercase tracking-wider">GROUPED VIEW</span>
         </div>
     </header>
 
@@ -89,7 +90,7 @@
                         <h3 class="text-xl font-bold uppercase">{{ keyword }}</h3>
                     </div>
                     <div class="h-[1px] flex-1 bg-gray-100 dark:bg-dark-border"></div>
-                    <span class="text-xs text-gray-400">{{ articles|length }} Articles</span>
+                    <span class="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">{{ articles|length }}건</span>
                 </div>
 
                 <!-- Scrollable Frame -->
@@ -99,7 +100,7 @@
                         <div id="list-{{ loop.index }}" class="space-y-3">
                             {% for n in articles %}
                                 {% set display_date = n.get('date', n.get('pub_date', '')) %}
-                                <div class="news-item-hidden {% if loop.index > 10 %}hidden{% endif %}" data-index="{{ loop.index }}"
+                                <div class="news-item-hidden hidden"
                                     data-title="{{ n.title|lower }}" data-publisher="{{ n.get('publisher', '')|lower }}"
                                     data-keyword="{{ keyword|lower }}" data-date="{{ display_date }}">
                                     {{ render_news_card(n) }}
@@ -107,22 +108,19 @@
                             {% endfor %}
                         </div>
                         
-                        <!-- Toggle Button -->
-                        {% if articles|length > 10 %}
-                            <button id="btn-more-{{ loop.index }}" onclick="loadTenMore('{{ loop.index }}')" class="w-full flex items-center justify-center gap-2 py-3 bg-white dark:bg-dark-card text-blue-600 dark:text-blue-400 text-sm font-bold rounded-xl border border-gray-200 dark:border-dark-border hover:bg-gray-50 dark:hover:bg-dark-border/50 transition-all shadow-sm mt-4">
-                                <span>더보기 (잔여 {{ articles|length - 10 }}개)</span>
-                                <i data-lucide="chevron-down" class="w-4 h-4"></i>
-                            </button>
-                        {% endif %}
                     </div>
                 </div>
             </section>
             {% endfor %}
         </div>
+        <p id="news-no-result" class="hidden text-center text-sm text-gray-600 dark:text-gray-300 py-8">조건에 맞는 뉴스가 없습니다.</p>
+        <button type="button" id="news-more-btn" onclick="loadMoreNews()" class="hidden w-full min-h-10 items-center justify-center gap-2 py-3 bg-white dark:bg-dark-card text-blue-700 dark:text-blue-300 text-sm font-bold rounded-xl border border-gray-200 dark:border-dark-border hover:bg-gray-50 dark:hover:bg-dark-border/50 transition-all shadow-sm">
+            더 보기
+        </button>
     {% else %}
         <div class="flex flex-col items-center justify-center py-32 text-center">
             <i data-lucide="inbox" class="w-12 h-12 text-gray-200 mb-4"></i>
-            <p class="text-gray-400">데이터가 없습니다.</p>
+            <p class="text-gray-500 dark:text-gray-400">데이터가 없습니다.</p>
         </div>
     {% endif %}
 </div>
@@ -141,36 +139,20 @@
         border-radius: 10px;
     }
     .dark .custom-scrollbar::-webkit-scrollbar-thumb { background: #374151; }
-    .news-bookmark-btn svg, .news-read-btn svg { color: #d1d5db; transition: color 0.15s; }
-    .news-bookmark-btn.news-bookmarked svg { color: #f59e0b; }
+    .news-bookmark-btn svg, .news-read-btn svg { color: #6b7280; transition: color 0.15s; }
+    .news-bookmark-btn.news-bookmarked svg { color: #d97706; }
     .news-read-btn.news-read svg { color: #10b981; }
-    .news-card-read { opacity: 0.55; }
+    .news-card-read h4 { color: #4b5563; font-weight: 400; }
+    .dark .news-card-read h4 { color: #9ca3af; }
 </style>
 
 <script>
-    function loadTenMore(index) {
-        const listDiv = document.getElementById(`list-${index}`);
-        const hiddenItems = listDiv.querySelectorAll('.news-item-hidden.hidden');
-        const btn = document.getElementById(`btn-more-${index}`);
-        
-        // 상위 10개 추출하여 표시
-        let count = 0;
-        hiddenItems.forEach(item => {
-            if (count < 10) {
-                item.classList.remove('hidden');
-                count++;
-            }
-        });
+    const NEWS_PAGE_SIZE = 30;
+    let newsLimit = NEWS_PAGE_SIZE;
 
-        // 남은 개수 확인 및 버튼 갱신
-        const remaining = listDiv.querySelectorAll('.news-item-hidden.hidden').length;
-        if (remaining > 0) {
-            btn.querySelector('span').innerText = `더보기 (잔여 ${remaining}개)`;
-        } else {
-            btn.classList.add('hidden'); // 더 이상 볼 뉴스가 없으면 버튼 숨김
-        }
-        
-        if (window.lucide) lucide.createIcons();
+    function loadMoreNews() {
+        newsLimit += NEWS_PAGE_SIZE;
+        renderNewsCards();
     }
 
     function updateLatestBadges() {
@@ -194,36 +176,44 @@
         return Array.from(document.querySelectorAll('.news-item-hidden'));
     }
 
-    function filterNewsCards() {
+    // 검색·그룹 조건에 맞는 기사 중 정렬 순서대로 newsLimit 건만 보여 줍니다.
+    function renderNewsCards() {
         const query = (document.getElementById('news-search-input').value || '').trim().toLowerCase();
         const groupVal = document.getElementById('news-group-filter').value;
-        const groupKeywords = groupVal && window.__newsGroups ? (window.__newsGroups[groupVal] || []).map(k => k.toLowerCase()) : null;
-        const active = !!query || !!groupVal;
+        // 묶인 분류는 data-keyword 가 그룹 이름이므로 그룹 이름도 함께 비교
+        const groupKeywords = groupVal && window.__newsGroups
+            ? (window.__newsGroups[groupVal] || []).concat(groupVal).map(k => k.toLowerCase()) : null;
+        const oldest = document.getElementById('news-sort-select').value === 'oldest';
 
-        collectNewsCards().forEach(item => {
+        const matched = collectNewsCards().filter(item => {
+            item.classList.add('hidden');
             const title = item.getAttribute('data-title') || '';
             const publisher = item.getAttribute('data-publisher') || '';
-            const kw = item.getAttribute('data-keyword') || '';
-            let visible = true;
-            if (query && !title.includes(query) && !publisher.includes(query)) visible = false;
-            if (groupKeywords && !groupKeywords.includes(kw)) visible = false;
-            if (active) item.classList.toggle('hidden', !visible);
+            if (query && !title.includes(query) && !publisher.includes(query)) return false;
+            return !groupKeywords || groupKeywords.includes(item.getAttribute('data-keyword') || '');
         });
+        matched.sort((a, b) => {
+            const da = a.getAttribute('data-date') || '';
+            const db = b.getAttribute('data-date') || '';
+            return oldest ? da.localeCompare(db) : db.localeCompare(da);
+        });
+        matched.slice(0, newsLimit).forEach(item => item.classList.remove('hidden'));
 
-        // 검색/그룹 필터가 켜져있는 동안엔 "더보기" 버튼을 숨기고, 꺼지면 원래 10개 캡 상태로 복귀
-        document.querySelectorAll('[id^="btn-more-"]').forEach(btn => btn.classList.toggle('hidden', active));
-        if (!active) {
-            collectNewsCards().forEach(item => {
-                const idx = parseInt(item.getAttribute('data-index'), 10);
-                item.classList.toggle('hidden', idx > 10);
-            });
-        }
-
-        // 결과가 하나도 없는 섹션은 통째로 숨김
         document.querySelectorAll('.category-section').forEach(sec => {
-            const anyVisible = Array.from(sec.querySelectorAll('.news-item-hidden')).some(i => !i.classList.contains('hidden'));
-            sec.classList.toggle('hidden', active && !anyVisible);
+            sec.classList.toggle('hidden', !sec.querySelector('.news-item-hidden:not(.hidden)'));
         });
+        const more = document.getElementById('news-more-btn');
+        if (!more) return;
+        const rest = matched.length - newsLimit;
+        more.textContent = `더 보기 (남은 ${rest}건)`;
+        more.classList.toggle('hidden', rest <= 0);
+        more.classList.toggle('flex', rest > 0);
+        document.getElementById('news-no-result').classList.toggle('hidden', matched.length > 0);
+    }
+
+    function filterNewsCards() {
+        newsLimit = NEWS_PAGE_SIZE;
+        renderNewsCards();
     }
 
     function sortNewsCards() {
@@ -237,6 +227,7 @@
             });
             items.forEach(item => list.appendChild(item));
         });
+        filterNewsCards();
     }
 
     async function loadNewsGroupOptions() {
@@ -300,6 +291,7 @@
 
     // Use DOMContentLoaded instead of window.onload for reliability
     document.addEventListener('DOMContentLoaded', () => {
+        renderNewsCards();
         updateLatestBadges();
         loadNewsGroupOptions();
         initNewsCardActions();

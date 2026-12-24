@@ -48,7 +48,7 @@ Categorized news feed with high scannability.
 - **Tunnel Automation**: `tunnel_manager.py` automatically updates the API URL in the frontend repo and pushes to GitHub.
 - **Keep-Alive**: Periodically pings the Streamlit app to prevent sleep mode.
 
-### 2. SRT Reservation System (`srt_service.py`, `butler_pro.py`)
+### 2. SRT Reservation System (`srt_service.py`, `butler_pro.py`) — disabled (`SRT_ENABLED = False`)
 - **Queue Management**: Supports up to 3 concurrent tasks per user.
 - **Persistence**: Saved automatically to `reservations.json` via `config_manager.py`.
 - **Stations**: Dynamically managed via Discord commands.

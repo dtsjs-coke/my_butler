@@ -4,14 +4,14 @@
 
 {% block content %}
 <!-- Chart.js 라이브러리 추가 (버전 고정: @latest 사용 금지) -->
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="{{ url_for('static', filename='vendor/chart-4.4.1.umd.min.js') }}"></script>
 
 <div class="space-y-8" id="liquor-app">
 
     <!-- API 연결 오류 배너 (백엔드 미구현/연결 실패 시에만 표시) -->
     <div id="api-error-banner" class="hidden bg-amber-50 dark:bg-amber-900/20 border border-amber-300 dark:border-amber-800/40 text-amber-700 dark:text-amber-300 text-sm px-4 py-3 rounded-xl flex items-center gap-2">
         <i data-lucide="alert-triangle" class="w-4 h-4 flex-shrink-0"></i>
-        <span id="api-error-message">API 서버에 연결할 수 없습니다. 백엔드 구현이 완료되면 자동으로 정상 동작합니다.</span>
+        <span id="api-error-message">서버에 연결할 수 없습니다.</span>
     </div>
 
     <!-- 1. 차트 영역 -->
@@ -23,36 +23,36 @@
 
         <!-- 탭 버튼 -->
         <div class="flex flex-wrap gap-2 mb-5 border-b border-gray-200 dark:border-dark-border pb-3">
-            <button data-chart-tab="priceTrend" onclick="switchChartTab('priceTrend')" class="chart-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors">가격 변동</button>
-            <button data-chart-tab="spend" onclick="switchChartTab('spend')" class="chart-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors">월별・연도별 지출</button>
-            <button data-chart-tab="store" onclick="switchChartTab('store')" class="chart-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors">구매처별 비중</button>
-            <button data-chart-tab="category" onclick="switchChartTab('category')" class="chart-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors">주종별 비중</button>
-            <button data-chart-tab="avgPrice" onclick="switchChartTab('avgPrice')" class="chart-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors">연도별 평균 단가</button>
+            <button data-chart-tab="priceTrend" onclick="switchChartTab('priceTrend')" class="min-h-10 chart-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors">가격 변동</button>
+            <button data-chart-tab="spend" onclick="switchChartTab('spend')" class="min-h-10 chart-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors">월별・연도별 지출</button>
+            <button data-chart-tab="store" onclick="switchChartTab('store')" class="min-h-10 chart-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors">구매처별 비중</button>
+            <button data-chart-tab="category" onclick="switchChartTab('category')" class="min-h-10 chart-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors">주종별 비중</button>
+            <button data-chart-tab="avgPrice" onclick="switchChartTab('avgPrice')" class="min-h-10 chart-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors">연도별 평균 단가</button>
         </div>
 
         <!-- [필수] 7-1. 가격 변동 라인 차트 -->
         <div id="chart-panel-priceTrend" class="chart-panel">
             <div class="flex flex-col md:flex-row md:items-center gap-3 mb-4">
                 <div class="flex-1">
-                    <input type="text" id="price-trend-product-input" list="price-trend-product-list" oninput="onPriceTrendProductInput()" placeholder="술 이름을 입력하거나 목록에서 선택하세요..." autocomplete="off" class="w-full px-4 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none">
+                    <input type="text" id="price-trend-product-input" aria-label="가격 변동을 볼 술 이름" list="price-trend-product-list" oninput="onPriceTrendProductInput()" placeholder="술 이름을 입력하거나 목록에서 선택하세요..." autocomplete="off" class="w-full min-h-10 px-4 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none">
                     <datalist id="price-trend-product-list"></datalist>
                 </div>
                 <div class="flex gap-2">
-                    <button data-price-mode="bottle" onclick="setPriceTrendMode('bottle')" class="price-mode-btn px-3.5 py-2 rounded-xl text-xs font-bold transition-colors">병당 가격</button>
-                    <button data-price-mode="per100ml" onclick="setPriceTrendMode('per100ml')" class="price-mode-btn px-3.5 py-2 rounded-xl text-xs font-bold transition-colors">100ml당 단가</button>
+                    <button data-price-mode="bottle" onclick="setPriceTrendMode('bottle')" class="min-h-10 price-mode-btn px-3.5 py-2 rounded-xl text-xs font-bold transition-colors">병당 가격</button>
+                    <button data-price-mode="per100ml" onclick="setPriceTrendMode('per100ml')" class="min-h-10 price-mode-btn px-3.5 py-2 rounded-xl text-xs font-bold transition-colors">100ml당 단가</button>
                 </div>
             </div>
             <div class="relative" style="height: 360px;">
                 <canvas id="chart-price-trend"></canvas>
             </div>
-            <p id="price-trend-note" class="text-xs text-gray-400 mt-2"></p>
+            <p id="price-trend-note" class="text-xs text-gray-500 dark:text-gray-400 mt-2"></p>
         </div>
 
         <!-- [필수] 7-2. 월별/연도별 지출 + 누적 -->
         <div id="chart-panel-spend" class="chart-panel hidden">
             <div class="flex gap-2 mb-4">
-                <button data-spend-granularity="month" onclick="setSpendGranularity('month')" class="spend-granularity-btn px-3.5 py-2 rounded-xl text-xs font-bold transition-colors">월별</button>
-                <button data-spend-granularity="year" onclick="setSpendGranularity('year')" class="spend-granularity-btn px-3.5 py-2 rounded-xl text-xs font-bold transition-colors">연도별</button>
+                <button data-spend-granularity="month" onclick="setSpendGranularity('month')" class="min-h-10 spend-granularity-btn px-3.5 py-2 rounded-xl text-xs font-bold transition-colors">월별</button>
+                <button data-spend-granularity="year" onclick="setSpendGranularity('year')" class="min-h-10 spend-granularity-btn px-3.5 py-2 rounded-xl text-xs font-bold transition-colors">연도별</button>
             </div>
             <div class="relative" style="height: 360px;">
                 <canvas id="chart-spend"></canvas>
@@ -64,7 +64,7 @@
             <div class="relative mx-auto" style="height: 360px; max-width: 480px;">
                 <canvas id="chart-store"></canvas>
             </div>
-            <p class="text-xs text-gray-400 mt-2 text-center">상위 7개 구매처 + 기타. 조각을 클릭하면 아래 표가 해당 구매처로 필터링됩니다.</p>
+            <p class="text-xs text-gray-500 dark:text-gray-400 mt-2 text-center">상위 7개 구매처 + 기타. 조각을 클릭하면 아래 표가 해당 구매처로 필터링됩니다.</p>
         </div>
 
         <!-- [선택] 7-4. 주종별 지출 도넛 -->
@@ -72,7 +72,7 @@
             <div class="relative mx-auto" style="height: 360px; max-width: 480px;">
                 <canvas id="chart-category"></canvas>
             </div>
-            <p class="text-xs text-gray-400 mt-2 text-center">회색 조각(미분류)이 크다면 테이블에서 주종을 정리해 주세요.</p>
+            <p class="text-xs text-gray-500 dark:text-gray-400 mt-2 text-center">회색 조각(미분류)이 크다면 테이블에서 주종을 정리해 주세요.</p>
         </div>
 
         <!-- [선택] 7-5. 연도별 평균 100ml당 단가 -->
@@ -80,7 +80,7 @@
             <div class="relative" style="height: 360px;">
                 <canvas id="chart-avg-price"></canvas>
             </div>
-            <p class="text-xs text-gray-400 mt-2">용량(volume_ml)이 입력된 구매 건만 대상으로 계산합니다. 툴팁에 표본 수(n)가 함께 표시됩니다.</p>
+            <p class="text-xs text-gray-500 dark:text-gray-400 mt-2">용량(volume_ml)이 입력된 구매 건만 대상으로 계산합니다. 툴팁에 표본 수(n)가 함께 표시됩니다.</p>
         </div>
     </div>
 
@@ -91,27 +91,27 @@
                 <i data-lucide="filter" class="w-5 h-5 text-blue-500"></i>
                 필터
             </h3>
-            <button onclick="resetFilters()" class="px-3 py-1.5 text-xs font-bold text-gray-500 hover:text-gray-800 dark:hover:text-gray-200 flex items-center gap-1">
+            <button onclick="resetFilters()" class="min-h-10 px-3 py-1.5 text-xs font-bold text-gray-600 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 flex items-center gap-1">
                 <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
                 초기화
             </button>
         </div>
         <p class="text-xs text-gray-500 dark:text-gray-400 mb-3">이 필터는 아래 <b>요약 카드</b>와 <b>구매 이력 테이블</b>에 적용됩니다. 차트는 전체 데이터를 기준으로 각자의 선택 옵션(술 선택, 연/월 전환 등)을 따로 갖습니다. 처음 들어오면 <b>데이터가 있는 가장 최근 연/월</b>로 자동 필터링됩니다 — 연도/월을 "전체"로 선택하면 해제됩니다.</p>
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-            <select id="filter-year" onchange="applyFilters()" class="px-4 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none">
+            <select id="filter-year" aria-label="연도" onchange="applyFilters()" class="min-h-10 px-4 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none">
                 <option value="">전체 연도</option>
             </select>
-            <select id="filter-month" onchange="applyFilters()" class="px-4 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none">
+            <select id="filter-month" aria-label="월" onchange="applyFilters()" class="min-h-10 px-4 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none">
                 <option value="">전체 월</option>
             </select>
-            <select id="filter-category" onchange="applyFilters()" class="px-4 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none">
+            <select id="filter-category" aria-label="주종" onchange="applyFilters()" class="min-h-10 px-4 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none">
                 <option value="">전체 주종</option>
             </select>
-            <select id="filter-store" onchange="storeFilterFromChart = null; applyFilters();" class="px-4 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none">
+            <select id="filter-store" aria-label="구매처" onchange="storeFilterFromChart = null; applyFilters();" class="min-h-10 px-4 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none">
                 <option value="">전체 구매처</option>
             </select>
             <div>
-                <input type="text" id="filter-search" list="filter-search-datalist" oninput="applyFilters()" placeholder="술이름 검색..." autocomplete="off" class="w-full px-4 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none">
+                <input type="text" id="filter-search" aria-label="술이름 검색" list="filter-search-datalist" oninput="applyFilters()" placeholder="술이름 검색..." autocomplete="off" class="w-full min-h-10 px-4 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none">
                 <datalist id="filter-search-datalist"></datalist>
             </div>
         </div>
@@ -120,28 +120,28 @@
     <!-- 3. 요약 카드 4개 (위 필터의 영향을 받으므로 필터 바로 아래에 배치) -->
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div class="bg-white dark:bg-dark-sidebar p-5 rounded-2xl border border-gray-200 dark:border-dark-border shadow-sm">
-            <div class="flex items-center gap-2 text-gray-400 text-xs font-bold uppercase tracking-widest mb-2">
+            <div class="flex items-center gap-2 text-gray-500 dark:text-gray-400 text-xs font-bold uppercase tracking-widest mb-2">
                 <i data-lucide="wallet" class="w-4 h-4"></i>
                 총 지출
             </div>
             <p class="text-2xl font-extrabold" id="summary-total-spend">0원</p>
         </div>
         <div class="bg-white dark:bg-dark-sidebar p-5 rounded-2xl border border-gray-200 dark:border-dark-border shadow-sm">
-            <div class="flex items-center gap-2 text-gray-400 text-xs font-bold uppercase tracking-widest mb-2">
+            <div class="flex items-center gap-2 text-gray-500 dark:text-gray-400 text-xs font-bold uppercase tracking-widest mb-2">
                 <i data-lucide="package" class="w-4 h-4"></i>
                 총 병 수
             </div>
             <p class="text-2xl font-extrabold" id="summary-total-bottles">0병</p>
         </div>
         <div class="bg-white dark:bg-dark-sidebar p-5 rounded-2xl border border-gray-200 dark:border-dark-border shadow-sm">
-            <div class="flex items-center gap-2 text-gray-400 text-xs font-bold uppercase tracking-widest mb-2">
+            <div class="flex items-center gap-2 text-gray-500 dark:text-gray-400 text-xs font-bold uppercase tracking-widest mb-2">
                 <i data-lucide="tag" class="w-4 h-4"></i>
                 평균 병당 가격
             </div>
             <p class="text-2xl font-extrabold" id="summary-avg-price">0원</p>
         </div>
         <div class="bg-white dark:bg-dark-sidebar p-5 rounded-2xl border border-gray-200 dark:border-dark-border shadow-sm">
-            <div class="flex items-center gap-2 text-gray-400 text-xs font-bold uppercase tracking-widest mb-2">
+            <div class="flex items-center gap-2 text-gray-500 dark:text-gray-400 text-xs font-bold uppercase tracking-widest mb-2">
                 <i data-lucide="calendar" class="w-4 h-4"></i>
                 최근 구매일
             </div>
@@ -156,7 +156,7 @@
                 <i data-lucide="list" class="w-5 h-5 text-green-500"></i>
                 구매 이력 (<span id="table-count">0</span>건)
             </h3>
-            <button onclick="openAddModal()" class="px-3.5 py-1.5 bg-green-600 hover:bg-green-700 text-white text-xs font-bold rounded-xl flex items-center gap-1 transition-colors">
+            <button type="button" data-write-action onclick="openAddModal()" class="min-h-10 disabled:opacity-50 px-3.5 py-1.5 bg-green-700 hover:bg-green-800 text-white text-xs font-bold rounded-xl flex items-center gap-1 transition-colors">
                 <i data-lucide="plus" class="w-3.5 h-3.5"></i>
                 새 구매 추가
             </button>
@@ -164,7 +164,7 @@
         <div class="overflow-x-auto custom-scrollbar">
             <table class="w-full text-left text-sm border-collapse min-w-max table-auto">
                 <thead>
-                    <tr class="border-b border-gray-200 dark:border-dark-border text-gray-400 text-xs font-bold uppercase">
+                    <tr class="border-b border-gray-200 dark:border-dark-border text-gray-500 dark:text-gray-400 text-xs font-bold uppercase">
                         <th class="py-3 px-2 min-w-[100px]">일자</th>
                         <th class="py-3 px-2 min-w-[100px]">개봉일</th>
                         <th class="py-3 px-2 min-w-[100px]">비운날짜</th>
@@ -191,7 +191,7 @@
                 </tbody>
             </table>
         </div>
-        <p id="table-empty-msg" class="hidden text-center text-sm text-gray-400 py-8">표시할 구매 이력이 없습니다.</p>
+        <p id="table-empty-msg" class="hidden text-center text-sm text-gray-500 dark:text-gray-400 py-8">표시할 구매 이력이 없습니다.</p>
     </div>
 
     <!-- 5. 술 이름 정리 패널 -->
@@ -201,25 +201,25 @@
                 <i data-lucide="wand-2" class="w-5 h-5 text-amber-500"></i>
                 술 이름 정리 (<span id="product-key-count">0</span>개 그룹)
             </h3>
-            <i data-lucide="chevron-down" class="w-5 h-5 text-gray-400 transition-transform group-open:rotate-180"></i>
+            <i data-lucide="chevron-down" class="w-5 h-5 text-gray-500 dark:text-gray-400 transition-transform group-open:rotate-180"></i>
         </summary>
         <div class="px-6 pb-6 space-y-5 border-t border-gray-100 dark:border-dark-border/50 pt-5">
             <p class="text-xs text-gray-500 dark:text-gray-400">
-                표기가 흔들린 같은 술을 하나의 <code class="px-1 py-0.5 bg-gray-100 dark:bg-dark-card rounded">product_key</code>로 합쳐 정리합니다.
+                표기가 흔들린 같은 술을 하나의 <code class="px-1 py-0.5 bg-gray-100 dark:bg-dark-card text-gray-700 dark:text-gray-200 rounded">product_key</code>로 합쳐 정리합니다.
                 아래 "병합 제안"은 이름이 비슷한 후보를 보여줄 뿐, <b>사용자가 직접 병합 버튼을 눌러야만</b> 실제로 반영됩니다.
             </p>
 
             <!-- 병합 제안 -->
             <div>
-                <h4 class="text-xs font-bold text-gray-400 uppercase tracking-widest mb-2">병합 제안 (이름 유사도 0.7 이상)</h4>
+                <h4 class="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-widest mb-2">병합 제안 (이름 유사도 0.7 이상)</h4>
                 <div id="merge-suggestions" class="space-y-2">
-                    <p class="text-xs italic text-gray-400">제안할 항목이 없습니다.</p>
+                    <p class="text-xs italic text-gray-500 dark:text-gray-400">제안할 항목이 없습니다.</p>
                 </div>
             </div>
 
             <!-- 전체 product_key 목록 -->
             <div>
-                <h4 class="text-xs font-bold text-gray-400 uppercase tracking-widest mb-2">전체 술이름 그룹 (구매 횟수순)</h4>
+                <h4 class="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-widest mb-2">전체 술이름 그룹 (구매 횟수순)</h4>
                 <div id="product-key-list" class="max-h-64 overflow-y-auto space-y-1.5 pr-2 custom-scrollbar border border-gray-100 dark:border-dark-border/50 rounded-xl p-3">
                     <!-- JavaScript에서 동적으로 추가 -->
                 </div>
@@ -227,12 +227,12 @@
 
             <!-- 병합 실행 -->
             <div class="bg-gray-50 dark:bg-dark-card/40 p-4 rounded-xl">
-                <label class="block text-xs font-bold text-gray-400 uppercase tracking-widest mb-2">
+                <label class="block text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-widest mb-2">
                     선택한 <span id="merge-selected-count">0</span>개 그룹을 아래 이름으로 병합
                 </label>
                 <div class="flex flex-col sm:flex-row gap-2">
-                    <input type="text" id="merge-target-name" placeholder="대표 이름 입력 (예: 카발란 솔리스트 비노바리끄)" class="flex-1 px-4 py-2 bg-white dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-xl text-sm focus:ring-2 focus:ring-amber-500 outline-none">
-                    <button onclick="executeMerge()" class="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white text-sm font-bold rounded-xl flex items-center justify-center gap-1.5 transition-colors">
+                    <input type="text" id="merge-target-name" aria-label="대표 이름" placeholder="대표 이름 입력 (예: 카발란 솔리스트 비노바리끄)" class="flex-1 min-h-10 px-4 py-2 bg-white dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-xl text-sm focus:ring-2 focus:ring-amber-500 outline-none">
+                    <button type="button" data-write-action onclick="executeMerge()" class="min-h-10 disabled:opacity-50 px-4 py-2 bg-amber-700 hover:bg-amber-800 text-white text-sm font-bold rounded-xl flex items-center justify-center gap-1.5 transition-colors">
                         <i data-lucide="merge" class="w-4 h-4"></i>
                         선택 항목 병합
                     </button>
@@ -248,7 +248,7 @@
                 <i data-lucide="sheet" class="w-5 h-5 text-green-500"></i>
                 Google 시트에서 가져오기
             </h3>
-            <i data-lucide="chevron-down" class="w-5 h-5 text-gray-400 transition-transform group-open:rotate-180"></i>
+            <i data-lucide="chevron-down" class="w-5 h-5 text-gray-500 dark:text-gray-400 transition-transform group-open:rotate-180"></i>
         </summary>
         <div class="px-6 pb-6 space-y-4 border-t border-gray-100 dark:border-dark-border/50 pt-5">
             <p class="text-xs text-gray-500 dark:text-gray-400">
@@ -256,22 +256,22 @@
                 가져오면 지금 목록이 시트 내용으로 <b>전체 교체</b>되며, 먼저 미리보기로 확인합니다.
             </p>
             <div id="sheet-login" class="hidden">
-                <button onclick="loadSheetConfig()" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold rounded-xl">관리자 로그인</button>
+                <button onclick="loadSheetConfig()" class="min-h-10 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold rounded-xl">관리자 로그인</button>
             </div>
             <div id="sheet-url-form" class="hidden flex flex-col md:flex-row gap-3">
-                <input type="url" id="sheet-url-input" placeholder="https://docs.google.com/spreadsheets/d/..." autocomplete="off" class="flex-1 px-4 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm focus:ring-2 focus:ring-green-500 outline-none">
-                <button onclick="saveSheetUrl()" class="px-4 py-2 bg-green-600 hover:bg-green-700 text-white text-sm font-bold rounded-xl">주소 저장</button>
+                <input type="url" id="sheet-url-input" aria-label="Google 시트 주소" placeholder="https://docs.google.com/spreadsheets/d/..." autocomplete="off" class="flex-1 px-4 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm focus:ring-2 focus:ring-green-500 outline-none">
+                <button onclick="saveSheetUrl()" class="min-h-10 px-4 py-2 bg-green-700 hover:bg-green-800 text-white text-sm font-bold rounded-xl">주소 저장</button>
             </div>
             <div id="sheet-ready" class="hidden flex flex-wrap items-center gap-3">
-                <button id="sheet-preview-btn" onclick="previewSheetImport()" class="px-4 py-2 bg-green-600 hover:bg-green-700 text-white text-sm font-bold rounded-xl disabled:opacity-50">지금 가져오기</button>
+                <button id="sheet-preview-btn" onclick="previewSheetImport()" class="min-h-10 px-4 py-2 bg-green-700 hover:bg-green-800 text-white text-sm font-bold rounded-xl disabled:opacity-50">지금 가져오기</button>
                 <span class="text-xs text-gray-500 dark:text-gray-400">마지막으로 가져온 시각: <span id="sheet-last">-</span></span>
-                <button onclick="showSheetUrlForm()" class="text-xs underline text-gray-500">주소 바꾸기</button>
+                <button onclick="showSheetUrlForm()" class="min-h-10 text-xs underline text-gray-600 dark:text-gray-400">주소 바꾸기</button>
             </div>
             <div id="sheet-undo" class="hidden">
-                <button id="sheet-undo-btn" onclick="undoLastReplace()" class="text-xs underline text-gray-500 disabled:opacity-50">마지막 교체 전으로 되돌리기</button>
+                <button id="sheet-undo-btn" onclick="undoLastReplace()" class="min-h-10 text-xs underline text-gray-600 dark:text-gray-400 disabled:opacity-50">마지막 교체 전으로 되돌리기</button>
             </div>
             <div id="sheet-preview" class="hidden space-y-3">
-                <p class="text-sm">시트에서 읽은 <b id="sheet-parsed">0</b>건 · 추가될 <b id="sheet-added">0</b>건 · 사라질 <b id="sheet-removed-count" class="text-red-500">0</b>건 (오류 행 <b id="sheet-error-count">0</b>건)</p>
+                <p class="text-sm">시트에서 읽은 <b id="sheet-parsed">0</b>건 · 추가될 <b id="sheet-added">0</b>건 · 사라질 <b id="sheet-removed-count" class="text-red-600 dark:text-red-400">0</b>건 (오류 행 <b id="sheet-error-count">0</b>건)</p>
                 <div id="sheet-overwritten-list" class="text-xs text-amber-700 dark:text-amber-300 space-y-1"></div>
                 <div id="sheet-shrink" class="hidden bg-red-50 dark:bg-red-900/20 border-2 border-red-400 text-red-700 dark:text-red-300 text-sm font-bold px-4 py-3 rounded-xl"></div>
                 <div id="sheet-removed-list" class="text-xs text-gray-600 dark:text-gray-300 space-y-1"></div>
@@ -288,7 +288,7 @@
                 <i data-lucide="upload" class="w-5 h-5 text-indigo-500"></i>
                 CSV 가져오기
             </h3>
-            <i data-lucide="chevron-down" class="w-5 h-5 text-gray-400 transition-transform group-open:rotate-180"></i>
+            <i data-lucide="chevron-down" class="w-5 h-5 text-gray-500 dark:text-gray-400 transition-transform group-open:rotate-180"></i>
         </summary>
         <div class="px-6 pb-6 space-y-5 border-t border-gray-100 dark:border-dark-border/50 pt-5">
             <p class="text-xs text-gray-500 dark:text-gray-400">
@@ -296,12 +296,12 @@
             </p>
 
             <div class="flex flex-col md:flex-row md:items-center gap-3">
-                <input type="file" id="csv-file-input" accept=".csv,.txt" onchange="onCsvFileChange()" class="flex-1 text-sm file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-indigo-50 dark:file:bg-indigo-900/30 file:text-indigo-600 dark:file:text-indigo-300 hover:file:bg-indigo-100 dark:hover:file:bg-indigo-900/50">
-                <label class="flex items-center gap-2 text-xs font-medium text-gray-600 dark:text-gray-300 cursor-pointer">
+                <input type="file" id="csv-file-input" aria-label="CSV 파일 선택" accept=".csv,.txt" onchange="onCsvFileChange()" class="min-h-10 flex-1 text-sm file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-indigo-50 dark:file:bg-indigo-900/30 file:text-indigo-600 dark:file:text-indigo-300 hover:file:bg-indigo-100 dark:hover:file:bg-indigo-900/50">
+                <label class="flex items-center gap-2 min-h-10 text-xs font-medium text-gray-600 dark:text-gray-300 cursor-pointer">
                     <input type="checkbox" id="csv-replace-mode" class="rounded">
                     기존 데이터 전체 교체 (replace)
                 </label>
-                <button id="csv-preview-btn" onclick="previewCsvImport()" disabled class="px-4 py-2 bg-gray-200 dark:bg-dark-card text-gray-400 text-sm font-bold rounded-xl flex items-center justify-center gap-1.5 transition-colors disabled:cursor-not-allowed">
+                <button id="csv-preview-btn" onclick="previewCsvImport()" disabled class="min-h-10 px-4 py-2 bg-gray-200 dark:bg-dark-card text-gray-500 dark:text-gray-400 text-sm font-bold rounded-xl flex items-center justify-center gap-1.5 transition-colors disabled:cursor-not-allowed">
                     <i data-lucide="eye" class="w-4 h-4"></i>
                     미리보기
                 </button>
@@ -311,15 +311,15 @@
             <div id="csv-preview-result" class="hidden space-y-4">
                 <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div class="bg-gray-50 dark:bg-dark-card/50 p-3 rounded-xl text-center">
-                        <p class="text-[10px] text-gray-400 font-bold uppercase">정상 파싱</p>
+                        <p class="text-xs text-gray-500 dark:text-gray-400 font-bold uppercase">정상 파싱</p>
                         <p class="text-lg font-extrabold" id="csv-stat-parsed">0</p>
                     </div>
                     <div class="bg-gray-50 dark:bg-dark-card/50 p-3 rounded-xl text-center">
-                        <p class="text-[10px] text-gray-400 font-bold uppercase">오류 행</p>
-                        <p class="text-lg font-extrabold text-red-500" id="csv-stat-errors">0</p>
+                        <p class="text-xs text-gray-500 dark:text-gray-400 font-bold uppercase">오류 행</p>
+                        <p class="text-lg font-extrabold text-red-600 dark:text-red-400" id="csv-stat-errors">0</p>
                     </div>
                     <div class="bg-gray-50 dark:bg-dark-card/50 p-3 rounded-xl text-center">
-                        <p class="text-[10px] text-gray-400 font-bold uppercase">가져오기 후 총 건수</p>
+                        <p class="text-xs text-gray-500 dark:text-gray-400 font-bold uppercase">가져오기 후 총 건수</p>
                         <p class="text-lg font-extrabold" id="csv-stat-total-after">0</p>
                     </div>
                 </div>
@@ -327,16 +327,16 @@
                 <div id="csv-overwritten-list" class="text-xs text-amber-700 dark:text-amber-300 space-y-1"></div>
 
                 <div id="csv-warnings-wrap" class="hidden">
-                    <h4 class="text-xs font-bold text-amber-500 uppercase tracking-widest mb-2">경고 (가져오기는 계속 진행됩니다)</h4>
+                    <h4 class="text-xs font-bold text-amber-700 dark:text-amber-400 uppercase tracking-widest mb-2">경고 (가져오기는 계속 진행됩니다)</h4>
                     <div id="csv-warnings-list" class="space-y-1 text-xs text-amber-700 dark:text-amber-300"></div>
                 </div>
 
                 <div id="csv-errors-wrap" class="hidden">
-                    <h4 class="text-xs font-bold text-red-500 uppercase tracking-widest mb-2">오류 행 (저장되지 않습니다)</h4>
+                    <h4 class="text-xs font-bold text-red-600 dark:text-red-400 uppercase tracking-widest mb-2">오류 행 (저장되지 않습니다)</h4>
                     <div class="overflow-x-auto custom-scrollbar">
                         <table class="w-full text-left text-xs border-collapse">
                             <thead>
-                                <tr class="border-b border-gray-200 dark:border-dark-border text-gray-400 uppercase">
+                                <tr class="border-b border-gray-200 dark:border-dark-border text-gray-500 dark:text-gray-400 uppercase">
                                     <th class="py-2 px-2">행번호</th>
                                     <th class="py-2 px-2">컬럼</th>
                                     <th class="py-2 px-2">값</th>
@@ -349,11 +349,11 @@
                 </div>
 
                 <div>
-                    <h4 class="text-xs font-bold text-gray-400 uppercase tracking-widest mb-2">미리보기 (앞 5건)</h4>
+                    <h4 class="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-widest mb-2">미리보기 (앞 5건)</h4>
                     <div class="overflow-x-auto custom-scrollbar">
                         <table class="w-full text-left text-xs border-collapse">
                             <thead>
-                                <tr class="border-b border-gray-200 dark:border-dark-border text-gray-400 uppercase">
+                                <tr class="border-b border-gray-200 dark:border-dark-border text-gray-500 dark:text-gray-400 uppercase">
                                     <th class="py-2 px-2">일자</th>
                                     <th class="py-2 px-2">구매장소</th>
                                     <th class="py-2 px-2">술이름</th>
@@ -386,30 +386,30 @@
         <div class="p-6">
             <div class="flex items-center justify-between mb-6">
                 <h3 class="text-xl font-bold">관리자 인증 필요</h3>
-                <button id="admin-login-close-btn" class="p-2 hover:bg-gray-100 dark:hover:bg-dark-card rounded-lg transition-colors">
+                <button id="admin-login-close-btn" aria-label="닫기" class="min-h-10 min-w-10 p-2 hover:bg-gray-100 dark:hover:bg-dark-card rounded-lg transition-colors">
                     <i data-lucide="x" class="w-5 h-5"></i>
                 </button>
             </div>
             <div class="space-y-4">
                 <p class="text-sm text-gray-600 dark:text-gray-300">이 작업은 관리자 인증이 필요합니다. VWAP 대시보드와 동일한 admin 비밀번호를 입력하세요.</p>
-                <input type="password" id="admin-login-password" placeholder="admin 비밀번호" autocomplete="current-password" class="w-full px-4 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none">
-                <p id="admin-login-error" class="hidden text-xs text-red-500"></p>
+                <input type="password" id="admin-login-password" aria-label="admin 비밀번호" placeholder="admin 비밀번호" autocomplete="current-password" class="w-full min-h-10 px-4 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none">
+                <p id="admin-login-error" class="hidden text-xs text-red-600 dark:text-red-400"></p>
             </div>
         </div>
         <div class="bg-gray-50 dark:bg-dark-card/50 px-6 py-4 flex justify-end gap-3">
-            <button id="admin-login-cancel-btn" class="px-4 py-2 text-sm font-medium text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors">취소</button>
-            <button id="admin-login-submit-btn" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold rounded-xl transition-colors">확인</button>
+            <button id="admin-login-cancel-btn" class="min-h-10 min-w-10 px-4 py-2 text-sm font-medium text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors">취소</button>
+            <button id="admin-login-submit-btn" class="min-h-10 min-w-10 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold rounded-xl transition-colors">확인</button>
         </div>
     </div>
 </div>
 
 <style>
-    .chart-tab-btn { background-color: transparent; color: #9ca3af; }
+    .chart-tab-btn { background-color: transparent; color: #4b5563; }
     .chart-tab-btn.active { background-color: #7c3aed; color: #fff; }
-    .dark .chart-tab-btn { color: #6b7280; }
+    .dark .chart-tab-btn { color: #9ca3af; }
     .dark .chart-tab-btn.active { background-color: #7c3aed; color: #fff; }
 
-    .price-mode-btn, .spend-granularity-btn { background-color: #f3f4f6; color: #6b7280; }
+    .price-mode-btn, .spend-granularity-btn { background-color: #f3f4f6; color: #4b5563; }
     .price-mode-btn.active, .spend-granularity-btn.active { background-color: #2563eb; color: #fff; }
     .dark .price-mode-btn, .dark .spend-granularity-btn { background-color: #2c2e33; color: #9ca3af; }
     .dark .price-mode-btn.active, .dark .spend-granularity-btn.active { background-color: #2563eb; color: #fff; }
@@ -597,12 +597,31 @@
         });
     }
 
+    function showError(message) {
+        butlerToast(message, 'error');
+    }
+
+    // 기록 파일이 손상되면 추가·수정 버튼을 막습니다(복구 수단인 가져오기·되돌리기는 그대로).
+    let recordsBroken = false;
+    function setRecordsBroken(broken) {
+        recordsBroken = broken;
+        document.querySelectorAll('[data-write-action]').forEach(btn => { btn.disabled = broken; });
+        document.getElementById('table-empty-msg').textContent =
+            broken ? '기록 파일을 읽을 수 없어 목록을 표시하지 않습니다.' : '표시할 구매 이력이 없습니다.';
+    }
+
     // ============================================================
     // 3. 로드 & 초기화
     // ============================================================
     async function loadPurchases() {
+        let broken = false;
         try {
             const res = await fetch(LIQUOR_API, { credentials: 'same-origin' });
+            if (res.status === 503) {
+                const body = await res.json().catch(() => ({}));
+                broken = true;
+                throw Object.assign(new Error('broken'), { shown: body.message });
+            }
             if (!res.ok) throw new Error('HTTP ' + res.status);
             const data = await res.json();
             if (data.status !== 'success') throw new Error(data.reason || '알 수 없는 오류');
@@ -613,7 +632,7 @@
             console.error('구매 이력 로드 실패', e);
             purchases = [];
             dismissedMergePairs = [];
-            showApiError('구매 이력 API(/api/liquor_purchases)에 연결할 수 없습니다. 백엔드 구현이 끝나면 자동으로 데이터가 표시됩니다.');
+            showApiError(e.shown || '구매 이력을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.');
         }
         buildFilterOptions();
         if (!filtersInitialized) {
@@ -624,6 +643,11 @@
         buildProductKeySelect();
         renderProductKeyPanel();
         switchChartTab(activeChartTab);
+        setRecordsBroken(broken);
+        if (broken) {
+            ['summary-total-spend', 'summary-total-bottles', 'summary-avg-price', 'table-count']
+                .forEach(id => { document.getElementById(id).textContent = '-'; });
+        }
     }
 
     // 데이터가 있는 가장 최근 연/월을 필터 바에 기본값으로 설정한다.
@@ -762,7 +786,7 @@
     // safeInnerHtml은 이미 escapeHtml/escapeAttr로 이스케이프된 값이어야 한다 (여기서 다시 이스케이프하지 않음).
     function approxWrap(record, field, safeInnerHtml) {
         if (!isApproxField(record, field)) return safeInnerHtml;
-        return `<span class="inline-flex items-center gap-0.5 text-amber-600 dark:text-amber-400" title="기억에 의존한 대략적인 값입니다">
+        return `<span class="inline-flex items-center gap-0.5 text-amber-700 dark:text-amber-400" title="기억에 의존한 대략적인 값입니다">
             <i data-lucide="help-circle" class="w-3 h-3 flex-shrink-0"></i>~${safeInnerHtml}
         </span>`;
     }
@@ -780,8 +804,8 @@
     // 추가/수정 폼에서 특정 입력 옆에 붙이는 컴팩트한 "대략" 체크박스
     function approxToggleHtml(prefix, field, checked) {
         return `
-            <label class="inline-flex items-center gap-1 text-[10px] font-normal normal-case text-gray-400 hover:text-amber-500 cursor-pointer select-none" title="정확하지 않고 대략 기록한 값입니다">
-                <input type="checkbox" id="${prefix}-approx-${field}" ${checked ? 'checked' : ''} class="rounded w-3 h-3 accent-amber-500">
+            <label class="inline-flex items-center gap-1 min-h-10 text-xs font-normal normal-case text-gray-500 dark:text-gray-400 hover:text-amber-500 cursor-pointer select-none" title="정확하지 않고 대략 기록한 값입니다">
+                <input type="checkbox" id="${prefix}-approx-${field}" ${checked ? 'checked' : ''} class="rounded w-4 h-4 accent-amber-500">
                 대략
             </label>
         `;
@@ -834,10 +858,10 @@
             <td class="py-2.5 px-2">${escapeHtml(r.store)}</td>
             <td class="py-2.5 px-2">
                 <div class="font-medium" title="원문: ${escapeAttr(r.name_raw)}">${escapeHtml(r.product_key)}</div>
-                <div class="text-[11px] text-gray-400">${escapeHtml(r.name_raw)}</div>
+                <div class="text-xs text-gray-500 dark:text-gray-400">${escapeHtml(r.name_raw)}</div>
             </td>
             <td class="py-2.5 px-2">
-                <span class="px-2 py-0.5 rounded-full text-[11px] font-bold ${categoryBadgeClass(r.category)}">${escapeHtml(r.category || '미분류')}</span>
+                <span class="px-2 py-0.5 rounded-full text-xs font-bold ${categoryBadgeClass(r.category)}">${escapeHtml(r.category || '미분류')}</span>
             </td>
             <td class="py-2.5 px-2 text-xs">${r.cask ? approxWrap(r, 'cask', escapeHtml(r.cask)) : '-'}</td>
             <td class="py-2.5 px-2 text-xs">${r.region ? approxWrap(r, 'region', escapeHtml(r.region)) : '-'}</td>
@@ -850,10 +874,10 @@
             <td class="py-2.5 px-2 text-xs">${fxRateText === '-' ? '-' : approxWrap(r, 'fx_rate', fxRateText)}</td>
             <td class="py-2.5 px-2 text-xs">${escapeHtml(r.note || '-')}</td>
             <td class="py-2.5 px-2 text-center whitespace-nowrap">
-                <button onclick="enterEditMode('${r.id}')" class="p-1.5 text-gray-400 hover:text-blue-500 rounded-lg transition-colors" title="수정">
+                <button onclick="enterEditMode('${r.id}')" data-write-action class="w-10 h-10 inline-flex items-center justify-center text-gray-500 dark:text-gray-400 hover:text-blue-600 rounded-lg transition-colors" title="수정" aria-label="수정">
                     <i data-lucide="pencil" class="w-4 h-4"></i>
                 </button>
-                <button onclick="confirmDeleteRecord('${r.id}')" class="p-1.5 text-gray-400 hover:text-red-500 rounded-lg transition-colors" title="삭제">
+                <button onclick="confirmDeleteRecord('${r.id}')" data-write-action class="w-10 h-10 inline-flex items-center justify-center text-gray-500 dark:text-gray-400 hover:text-red-600 rounded-lg transition-colors" title="삭제" aria-label="삭제">
                     <i data-lucide="trash-2" class="w-4 h-4"></i>
                 </button>
             </td>
@@ -868,75 +892,75 @@
             '브랜디': 'bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-300',
             '기타': 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
         };
-        return map[category] || 'bg-gray-200 text-gray-500 dark:bg-gray-700 dark:text-gray-300';
+        return map[category] || 'bg-gray-200 text-gray-700 dark:bg-gray-700 dark:text-gray-300';
     }
 
     function renderEditRow(r) {
         const categoryOptionsHtml = CATEGORY_OPTIONS.map(c => `<option value="${c}" ${r.category === c ? 'selected' : ''}>${c}</option>`).join('');
         return `
             <td class="py-2 px-2">
-                <input type="date" id="edit-date" value="${escapeAttr(r.date)}" class="w-full px-2 py-1 bg-gray-50 dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-md text-xs outline-none mb-1">
+                <input type="date" id="edit-date" aria-label="일자" value="${escapeAttr(r.date)}" class="w-full px-2 py-1 bg-gray-50 dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-md text-xs outline-none mb-1">
                 ${approxToggleHtml('edit', 'date', isApproxField(r, 'date'))}
             </td>
             <td class="py-2 px-2">
-                <input type="date" id="edit-opened_date" value="${escapeAttr(r.opened_date || '')}" class="w-full px-2 py-1 bg-gray-50 dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-md text-xs outline-none mb-1">
+                <input type="date" id="edit-opened_date" aria-label="개봉일" value="${escapeAttr(r.opened_date || '')}" class="w-full px-2 py-1 bg-gray-50 dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-md text-xs outline-none mb-1">
                 ${approxToggleHtml('edit', 'opened_date', isApproxField(r, 'opened_date'))}
             </td>
             <td class="py-2 px-2">
-                <input type="date" id="edit-emptied_date" value="${escapeAttr(r.emptied_date || '')}" class="w-full px-2 py-1 bg-gray-50 dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-md text-xs outline-none mb-1">
+                <input type="date" id="edit-emptied_date" aria-label="비운 날짜" value="${escapeAttr(r.emptied_date || '')}" class="w-full px-2 py-1 bg-gray-50 dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-md text-xs outline-none mb-1">
                 ${approxToggleHtml('edit', 'emptied_date', isApproxField(r, 'emptied_date'))}
             </td>
             <td class="py-2 px-2">
-                <input type="date" id="edit-moved_date" value="${escapeAttr(r.moved_date || '')}" class="w-full px-2 py-1 bg-gray-50 dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-md text-xs outline-none mb-1">
+                <input type="date" id="edit-moved_date" aria-label="병 옮긴 날" value="${escapeAttr(r.moved_date || '')}" class="w-full px-2 py-1 bg-gray-50 dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-md text-xs outline-none mb-1">
                 ${approxToggleHtml('edit', 'moved_date', isApproxField(r, 'moved_date'))}
             </td>
             <td class="py-2 px-2 text-xs text-gray-500 dark:text-gray-400">${escapeHtml(formatOpenPeriod(r))}</td>
-            <td class="py-2 px-2"><input type="text" id="edit-store" value="${escapeAttr(r.store)}" class="w-full px-2 py-1 bg-gray-50 dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-md text-xs outline-none"></td>
+            <td class="py-2 px-2"><input type="text" id="edit-store" aria-label="구매장소" value="${escapeAttr(r.store)}" class="w-full px-2 py-1 bg-gray-50 dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-md text-xs outline-none"></td>
             <td class="py-2 px-2">
-                <input type="text" id="edit-product_key" value="${escapeAttr(r.product_key)}" class="w-full px-2 py-1 bg-gray-50 dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-md text-xs outline-none mb-1">
-                <div class="text-[11px] text-gray-400">원문: ${escapeHtml(r.name_raw)}</div>
+                <input type="text" id="edit-product_key" aria-label="술이름" value="${escapeAttr(r.product_key)}" class="w-full px-2 py-1 bg-gray-50 dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-md text-xs outline-none mb-1">
+                <div class="text-xs text-gray-500 dark:text-gray-400">원문: ${escapeHtml(r.name_raw)}</div>
             </td>
-            <td class="py-2 px-2"><select id="edit-category" class="w-full px-2 py-1 bg-gray-50 dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-md text-xs outline-none">${categoryOptionsHtml}</select></td>
+            <td class="py-2 px-2"><select id="edit-category" aria-label="주종" class="w-full px-2 py-1 bg-gray-50 dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-md text-xs outline-none">${categoryOptionsHtml}</select></td>
             <td class="py-2 px-2">
-                <input type="text" id="edit-cask" value="${escapeAttr(r.cask || '')}" class="w-full px-2 py-1 bg-gray-50 dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-md text-xs outline-none mb-1">
+                <input type="text" id="edit-cask" aria-label="캐스크" value="${escapeAttr(r.cask || '')}" class="w-full px-2 py-1 bg-gray-50 dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-md text-xs outline-none mb-1">
                 ${approxToggleHtml('edit', 'cask', isApproxField(r, 'cask'))}
             </td>
             <td class="py-2 px-2">
-                <input type="text" id="edit-region" value="${escapeAttr(r.region || '')}" class="w-full px-2 py-1 bg-gray-50 dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-md text-xs outline-none mb-1">
+                <input type="text" id="edit-region" aria-label="나라/지역" value="${escapeAttr(r.region || '')}" class="w-full px-2 py-1 bg-gray-50 dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-md text-xs outline-none mb-1">
                 ${approxToggleHtml('edit', 'region', isApproxField(r, 'region'))}
             </td>
             <td class="py-2 px-2">
-                <input type="text" id="edit-classification1" value="${escapeAttr(r.classification1 || '')}" class="w-full px-2 py-1 bg-gray-50 dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-md text-xs outline-none mb-1">
+                <input type="text" id="edit-classification1" aria-label="분류1" value="${escapeAttr(r.classification1 || '')}" class="w-full px-2 py-1 bg-gray-50 dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-md text-xs outline-none mb-1">
                 ${approxToggleHtml('edit', 'classification1', isApproxField(r, 'classification1'))}
             </td>
             <td class="py-2 px-2">
-                <input type="text" id="edit-classification2" value="${escapeAttr(r.classification2 || '')}" class="w-full px-2 py-1 bg-gray-50 dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-md text-xs outline-none mb-1">
+                <input type="text" id="edit-classification2" aria-label="분류2" value="${escapeAttr(r.classification2 || '')}" class="w-full px-2 py-1 bg-gray-50 dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-md text-xs outline-none mb-1">
                 ${approxToggleHtml('edit', 'classification2', isApproxField(r, 'classification2'))}
             </td>
             <td class="py-2 px-2">
-                <input type="number" id="edit-volume_ml" value="${r.volume_ml === null || r.volume_ml === undefined ? '' : r.volume_ml}" placeholder="ml" class="w-20 px-2 py-1 bg-gray-50 dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-md text-xs outline-none mb-1">
+                <input type="number" id="edit-volume_ml" aria-label="용량(ml)" value="${r.volume_ml === null || r.volume_ml === undefined ? '' : r.volume_ml}" placeholder="ml" class="w-20 px-2 py-1 bg-gray-50 dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-md text-xs outline-none mb-1">
                 ${approxToggleHtml('edit', 'volume_ml', isApproxField(r, 'volume_ml'))}
             </td>
-            <td class="py-2 px-2"><input type="text" id="edit-promo" value="${escapeAttr(r.promo)}" class="w-full px-2 py-1 bg-gray-50 dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-md text-xs outline-none"></td>
+            <td class="py-2 px-2"><input type="text" id="edit-promo" aria-label="상품·행사" value="${escapeAttr(r.promo)}" class="w-full px-2 py-1 bg-gray-50 dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-md text-xs outline-none"></td>
             <td class="py-2 px-2">
-                <input type="number" min="0" id="edit-price_krw" value="${r.price_krw}" class="w-24 px-2 py-1 bg-gray-50 dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-md text-xs outline-none mb-1">
+                <input type="number" min="0" id="edit-price_krw" aria-label="가격(원)" value="${r.price_krw}" class="w-24 px-2 py-1 bg-gray-50 dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-md text-xs outline-none mb-1">
                 ${approxToggleHtml('edit', 'price_krw', isApproxField(r, 'price_krw'))}
             </td>
             <td class="py-2 px-2 flex flex-col gap-1">
-                <input type="number" id="edit-fx_amount" value="${r.fx_amount === null || r.fx_amount === undefined ? '' : r.fx_amount}" placeholder="금액" class="w-24 px-2 py-1 bg-gray-50 dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-md text-xs outline-none">
-                <input type="text" id="edit-fx_currency" value="${escapeAttr(r.fx_currency || '')}" placeholder="통화" class="w-24 px-2 py-1 bg-gray-50 dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-md text-xs outline-none">
+                <input type="number" id="edit-fx_amount" aria-label="외화 금액" value="${r.fx_amount === null || r.fx_amount === undefined ? '' : r.fx_amount}" placeholder="금액" class="w-24 px-2 py-1 bg-gray-50 dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-md text-xs outline-none">
+                <input type="text" id="edit-fx_currency" aria-label="외화 통화" value="${escapeAttr(r.fx_currency || '')}" placeholder="통화" class="w-24 px-2 py-1 bg-gray-50 dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-md text-xs outline-none">
                 ${approxToggleHtml('edit', 'fx_amount', isApproxField(r, 'fx_amount'))}
             </td>
             <td class="py-2 px-2">
-                <input type="number" step="0.01" id="edit-fx_rate" value="${r.fx_rate === null || r.fx_rate === undefined ? '' : r.fx_rate}" class="w-20 px-2 py-1 bg-gray-50 dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-md text-xs outline-none mb-1">
+                <input type="number" step="0.01" id="edit-fx_rate" aria-label="당시환율" value="${r.fx_rate === null || r.fx_rate === undefined ? '' : r.fx_rate}" class="w-20 px-2 py-1 bg-gray-50 dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-md text-xs outline-none mb-1">
                 ${approxToggleHtml('edit', 'fx_rate', isApproxField(r, 'fx_rate'))}
             </td>
-            <td class="py-2 px-2"><input type="text" id="edit-note" value="${escapeAttr(r.note)}" class="w-full px-2 py-1 bg-gray-50 dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-md text-xs outline-none"></td>
+            <td class="py-2 px-2"><input type="text" id="edit-note" aria-label="비고" value="${escapeAttr(r.note)}" class="w-full px-2 py-1 bg-gray-50 dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-md text-xs outline-none"></td>
             <td class="py-2 px-2 text-center whitespace-nowrap">
-                <button onclick="saveEditedRow('${r.id}')" class="p-1.5 text-green-500 hover:text-green-700 rounded-lg transition-colors" title="저장">
+                <button onclick="saveEditedRow('${r.id}')" class="w-10 h-10 inline-flex items-center justify-center text-green-700 dark:text-green-400 rounded-lg transition-colors" title="저장" aria-label="저장">
                     <i data-lucide="check" class="w-4 h-4"></i>
                 </button>
-                <button onclick="exitEditMode()" class="p-1.5 text-gray-400 hover:text-gray-600 rounded-lg transition-colors" title="취소">
+                <button onclick="exitEditMode()" class="w-10 h-10 inline-flex items-center justify-center text-gray-500 dark:text-gray-400 rounded-lg transition-colors" title="취소" aria-label="수정 취소">
                     <i data-lucide="x" class="w-4 h-4"></i>
                 </button>
             </td>
@@ -988,11 +1012,11 @@
                 editingId = null;
                 await loadPurchases();
             } else {
-                alert('수정 실패: ' + (data.reason || '알 수 없는 오류'));
+                showError('수정 실패: ' + (data.reason || '알 수 없는 오류'));
             }
         } catch (e) {
             if (e instanceof AuthCancelledError) return; // 사용자가 관리자 인증을 취소함 - 조용히 중단
-            alert('서버 연결에 실패했습니다. 백엔드 구현 상태를 확인해주세요.');
+            showError('서버 연결에 실패했습니다. 잠시 후 다시 시도해 주세요.');
         }
     }
 
@@ -1010,13 +1034,17 @@
             '구매 이력 삭제',
             `<p class="text-sm text-gray-600 dark:text-gray-300">"${label}" 항목을 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.</p>`,
             `
-                <button onclick="closeModal()" class="px-4 py-2 text-sm font-medium text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors">취소</button>
-                <button onclick="performDelete('${id}')" class="px-4 py-2 bg-red-600 hover:bg-red-700 text-white text-sm font-bold rounded-xl transition-colors">삭제</button>
+                <button onclick="closeModal()" class="min-h-10 px-4 py-2 text-sm font-medium text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors">취소</button>
+                <button onclick="performDelete('${id}')" class="min-h-10 px-4 py-2 bg-red-600 hover:bg-red-700 text-white text-sm font-bold rounded-xl transition-colors">삭제</button>
             `
         );
     }
 
+    let writeInFlight = false;  // 추가·삭제 버튼을 연달아 눌러도 요청은 한 번만
+
     async function performDelete(id) {
+        if (writeInFlight) return;
+        writeInFlight = true;
         try {
             const res = await authedFetch(LIQUOR_API, {
                 method: 'DELETE',
@@ -1028,12 +1056,14 @@
             if (data.status === 'success') {
                 await loadPurchases();
             } else {
-                alert('삭제 실패: ' + (data.reason || '알 수 없는 오류'));
+                showError('삭제 실패: ' + (data.reason || '알 수 없는 오류'));
             }
         } catch (e) {
             if (e instanceof AuthCancelledError) return; // 사용자가 관리자 인증을 취소함 - 조용히 중단 (모달은 이미 닫혀있음)
             closeModal();
-            alert('서버 연결에 실패했습니다. 백엔드 구현 상태를 확인해주세요.');
+            showError('서버 연결에 실패했습니다. 잠시 후 다시 시도해 주세요.');
+        } finally {
+            writeInFlight = false;
         }
     }
 
@@ -1054,124 +1084,124 @@
             <div class="grid grid-cols-2 gap-3">
                 <div class="col-span-2">
                     <div class="flex items-center justify-between mb-1">
-                        <label class="text-xs font-bold text-gray-400">일자 *</label>
+                        <label class="text-xs font-bold text-gray-500 dark:text-gray-400">일자 *</label>
                         ${approxToggleHtml('add', 'date', false)}
                     </div>
-                    <input type="date" id="add-date" class="w-full px-3 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm outline-none">
+                    <input type="date" id="add-date" aria-label="일자" class="w-full min-h-10 px-3 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm outline-none">
                 </div>
                 <div>
                     <div class="flex items-center justify-between mb-1">
-                        <label class="text-xs font-bold text-gray-400">개봉일</label>
+                        <label class="text-xs font-bold text-gray-500 dark:text-gray-400">개봉일</label>
                         ${approxToggleHtml('add', 'opened_date', false)}
                     </div>
-                    <input type="date" id="add-opened_date" class="w-full px-3 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm outline-none">
+                    <input type="date" id="add-opened_date" aria-label="개봉일" class="w-full min-h-10 px-3 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm outline-none">
                 </div>
                 <div>
                     <div class="flex items-center justify-between mb-1">
-                        <label class="text-xs font-bold text-gray-400">비운 날짜</label>
+                        <label class="text-xs font-bold text-gray-500 dark:text-gray-400">비운 날짜</label>
                         ${approxToggleHtml('add', 'emptied_date', false)}
                     </div>
-                    <input type="date" id="add-emptied_date" class="w-full px-3 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm outline-none">
+                    <input type="date" id="add-emptied_date" aria-label="비운 날짜" class="w-full min-h-10 px-3 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm outline-none">
                 </div>
                 <div>
                     <div class="flex items-center justify-between mb-1">
-                        <label class="text-xs font-bold text-gray-400">병옮긴날</label>
+                        <label class="text-xs font-bold text-gray-500 dark:text-gray-400">병옮긴날</label>
                         ${approxToggleHtml('add', 'moved_date', false)}
                     </div>
-                    <input type="date" id="add-moved_date" class="w-full px-3 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm outline-none">
+                    <input type="date" id="add-moved_date" aria-label="병 옮긴 날" class="w-full min-h-10 px-3 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm outline-none">
                 </div>
                 <div class="col-span-2">
-                    <label class="block text-xs font-bold text-gray-400 mb-1">구매장소</label>
-                    <input type="text" id="add-store" list="add-store-datalist" autocomplete="off" class="w-full px-3 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm outline-none">
+                    <label class="block text-xs font-bold text-gray-500 dark:text-gray-400 mb-1">구매장소</label>
+                    <input type="text" id="add-store" aria-label="구매장소" list="add-store-datalist" autocomplete="off" class="w-full min-h-10 px-3 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm outline-none">
                     <datalist id="add-store-datalist">${storeDatalistHtml}</datalist>
                 </div>
                 <div class="col-span-2">
-                    <label class="block text-xs font-bold text-gray-400 mb-1">술이름 (원문) *</label>
-                    <input type="text" id="add-name_raw" list="add-name-datalist" autocomplete="off" oninput="onAddNameRawInput()" class="w-full px-3 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm outline-none">
+                    <label class="block text-xs font-bold text-gray-500 dark:text-gray-400 mb-1">술이름 (원문) *</label>
+                    <input type="text" id="add-name_raw" aria-label="술이름 (원문)" list="add-name-datalist" autocomplete="off" oninput="onAddNameRawInput()" class="w-full min-h-10 px-3 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm outline-none">
                     <datalist id="add-name-datalist">${nameDatalistHtml}</datalist>
-                    <p class="text-[10px] text-gray-400 mt-1">기존에 정리된 이름 중에서 고르거나, 목록에 없으면 새 이름을 자유롭게 입력하세요. 정확히 일치하는 이름을 고르면 캐스크/나라·지역/분류가 최근 기록에서 자동으로 채워집니다(비어있는 항목만).</p>
+                    <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">기존에 정리된 이름 중에서 고르거나, 목록에 없으면 새 이름을 자유롭게 입력하세요. 정확히 일치하는 이름을 고르면 캐스크/나라·지역/분류가 최근 기록에서 자동으로 채워집니다(비어있는 항목만).</p>
                 </div>
                 <div class="col-span-2">
-                    <label class="block text-xs font-bold text-gray-400 mb-1">product_key (비워두면 원문으로 자동 채움)</label>
-                    <input type="text" id="add-product_key" class="w-full px-3 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm outline-none">
+                    <label class="block text-xs font-bold text-gray-500 dark:text-gray-400 mb-1">product_key (비워두면 원문으로 자동 채움)</label>
+                    <input type="text" id="add-product_key" aria-label="술이름" class="w-full min-h-10 px-3 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm outline-none">
                 </div>
                 <div>
-                    <label class="block text-xs font-bold text-gray-400 mb-1">주종 (비우면 자동 추정)</label>
-                    <select id="add-category" class="w-full px-3 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm outline-none">${categoryOptionsHtml}</select>
+                    <label class="block text-xs font-bold text-gray-500 dark:text-gray-400 mb-1">주종 (비우면 자동 추정)</label>
+                    <select id="add-category" aria-label="주종" class="w-full min-h-10 px-3 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm outline-none">${categoryOptionsHtml}</select>
                 </div>
                 <div>
                     <div class="flex items-center justify-between mb-1">
-                        <label class="text-xs font-bold text-gray-400">용량(ml)</label>
+                        <label class="text-xs font-bold text-gray-500 dark:text-gray-400">용량(ml)</label>
                         ${approxToggleHtml('add', 'volume_ml', false)}
                     </div>
-                    <input type="number" id="add-volume_ml" class="w-full px-3 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm outline-none">
+                    <input type="number" id="add-volume_ml" aria-label="용량(ml)" class="w-full min-h-10 px-3 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm outline-none">
                 </div>
                 <div>
                     <div class="flex items-center justify-between mb-1">
-                        <label class="text-xs font-bold text-gray-400">캐스크</label>
+                        <label class="text-xs font-bold text-gray-500 dark:text-gray-400">캐스크</label>
                         ${approxToggleHtml('add', 'cask', false)}
                     </div>
-                    <input type="text" id="add-cask" class="w-full px-3 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm outline-none">
+                    <input type="text" id="add-cask" aria-label="캐스크" class="w-full min-h-10 px-3 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm outline-none">
                 </div>
                 <div>
                     <div class="flex items-center justify-between mb-1">
-                        <label class="text-xs font-bold text-gray-400">나라/지역</label>
+                        <label class="text-xs font-bold text-gray-500 dark:text-gray-400">나라/지역</label>
                         ${approxToggleHtml('add', 'region', false)}
                     </div>
-                    <input type="text" id="add-region" class="w-full px-3 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm outline-none">
+                    <input type="text" id="add-region" aria-label="나라/지역" class="w-full min-h-10 px-3 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm outline-none">
                 </div>
                 <div>
                     <div class="flex items-center justify-between mb-1">
-                        <label class="text-xs font-bold text-gray-400">분류1</label>
+                        <label class="text-xs font-bold text-gray-500 dark:text-gray-400">분류1</label>
                         ${approxToggleHtml('add', 'classification1', false)}
                     </div>
-                    <input type="text" id="add-classification1" class="w-full px-3 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm outline-none">
+                    <input type="text" id="add-classification1" aria-label="분류1" class="w-full min-h-10 px-3 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm outline-none">
                 </div>
                 <div>
                     <div class="flex items-center justify-between mb-1">
-                        <label class="text-xs font-bold text-gray-400">분류2</label>
+                        <label class="text-xs font-bold text-gray-500 dark:text-gray-400">분류2</label>
                         ${approxToggleHtml('add', 'classification2', false)}
                     </div>
-                    <input type="text" id="add-classification2" class="w-full px-3 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm outline-none">
+                    <input type="text" id="add-classification2" aria-label="분류2" class="w-full min-h-10 px-3 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm outline-none">
                 </div>
                 <div class="col-span-2">
-                    <label class="block text-xs font-bold text-gray-400 mb-1">상품・행사</label>
-                    <input type="text" id="add-promo" class="w-full px-3 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm outline-none">
+                    <label class="block text-xs font-bold text-gray-500 dark:text-gray-400 mb-1">상품・행사</label>
+                    <input type="text" id="add-promo" aria-label="상품·행사" class="w-full min-h-10 px-3 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm outline-none">
                 </div>
                 <div>
                     <div class="flex items-center justify-between mb-1">
-                        <label class="text-xs font-bold text-gray-400">가격(원) *</label>
+                        <label class="text-xs font-bold text-gray-500 dark:text-gray-400">가격(원) *</label>
                         ${approxToggleHtml('add', 'price_krw', false)}
                     </div>
-                    <input type="number" min="0" id="add-price_krw" class="w-full px-3 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm outline-none">
+                    <input type="number" min="0" id="add-price_krw" aria-label="가격(원)" class="w-full min-h-10 px-3 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm outline-none">
                 </div>
                 <div>
                     <div class="flex items-center justify-between mb-1">
-                        <label class="text-xs font-bold text-gray-400">당시환율</label>
+                        <label class="text-xs font-bold text-gray-500 dark:text-gray-400">당시환율</label>
                         ${approxToggleHtml('add', 'fx_rate', false)}
                     </div>
-                    <input type="number" step="0.01" id="add-fx_rate" class="w-full px-3 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm outline-none">
+                    <input type="number" step="0.01" id="add-fx_rate" aria-label="당시환율" class="w-full min-h-10 px-3 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm outline-none">
                 </div>
                 <div>
                     <div class="flex items-center justify-between mb-1">
-                        <label class="text-xs font-bold text-gray-400">외화 금액</label>
+                        <label class="text-xs font-bold text-gray-500 dark:text-gray-400">외화 금액</label>
                         ${approxToggleHtml('add', 'fx_amount', false)}
                     </div>
-                    <input type="number" id="add-fx_amount" class="w-full px-3 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm outline-none">
+                    <input type="number" id="add-fx_amount" aria-label="외화 금액" class="w-full min-h-10 px-3 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm outline-none">
                 </div>
                 <div>
-                    <label class="block text-xs font-bold text-gray-400 mb-1">외화 통화 (자유 입력)</label>
-                    <input type="text" id="add-fx_currency" placeholder="예: USD, NT$" class="w-full px-3 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm outline-none">
+                    <label class="block text-xs font-bold text-gray-500 dark:text-gray-400 mb-1">외화 통화 (자유 입력)</label>
+                    <input type="text" id="add-fx_currency" aria-label="외화 통화" placeholder="예: USD, NT$" class="w-full min-h-10 px-3 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm outline-none">
                 </div>
                 <div class="col-span-2">
-                    <label class="block text-xs font-bold text-gray-400 mb-1">비고</label>
-                    <input type="text" id="add-note" class="w-full px-3 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm outline-none">
+                    <label class="block text-xs font-bold text-gray-500 dark:text-gray-400 mb-1">비고</label>
+                    <input type="text" id="add-note" aria-label="비고" class="w-full min-h-10 px-3 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm outline-none">
                 </div>
             </div>
         `;
         const footerHtml = `
-            <button onclick="closeModal()" class="px-4 py-2 text-sm font-medium text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors">취소</button>
-            <button onclick="submitAddRecord()" class="px-4 py-2 bg-green-600 hover:bg-green-700 text-white text-sm font-bold rounded-xl transition-colors">추가</button>
+            <button onclick="closeModal()" class="min-h-10 px-4 py-2 text-sm font-medium text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors">취소</button>
+            <button onclick="submitAddRecord()" class="min-h-10 px-4 py-2 bg-green-700 hover:bg-green-800 text-white text-sm font-bold rounded-xl transition-colors">추가</button>
         `;
         openModal('새 구매 추가', bodyHtml, footerHtml);
     }
@@ -1203,9 +1233,9 @@
         const nameRaw = document.getElementById('add-name_raw').value.trim();
         const priceRaw = document.getElementById('add-price_krw').value;
 
-        if (!date) { alert('일자를 입력하세요.'); return; }
-        if (!nameRaw) { alert('술이름을 입력하세요.'); return; }
-        if (priceRaw === '' || Number(priceRaw) < 0) { alert('가격은 0 이상으로 입력하세요.'); return; }
+        if (!date) { showError('일자를 입력하세요.'); return; }
+        if (!nameRaw) { showError('술이름을 입력하세요.'); return; }
+        if (priceRaw === '' || Number(priceRaw) < 0) { showError('가격은 0 이상으로 입력하세요.'); return; }
 
         const payload = {
             date: date,
@@ -1230,6 +1260,8 @@
             approx_fields: collectApproxFields('add')
         };
 
+        if (writeInFlight) return;
+        writeInFlight = true;
         try {
             const res = await authedFetch(LIQUOR_API, {
                 method: 'POST',
@@ -1241,11 +1273,13 @@
                 closeModal();
                 await loadPurchases();
             } else {
-                alert('추가 실패: ' + (data.reason || '알 수 없는 오류'));
+                showError('추가 실패: ' + (data.reason || '알 수 없는 오류'));
             }
         } catch (e) {
             if (e instanceof AuthCancelledError) return; // 사용자가 관리자 인증을 취소함 - 조용히 중단
-            alert('서버 연결에 실패했습니다. 백엔드 구현 상태를 확인해주세요.');
+            showError('서버 연결에 실패했습니다. 잠시 후 다시 시도해 주세요.');
+        } finally {
+            writeInFlight = false;
         }
     }
 
@@ -1317,19 +1351,19 @@
         const suggestions = findMergeSuggestions(groups);
         const suggestWrap = document.getElementById('merge-suggestions');
         if (suggestions.length === 0) {
-            suggestWrap.innerHTML = `<p class="text-xs italic text-gray-400">제안할 항목이 없습니다.</p>`;
+            suggestWrap.innerHTML = `<p class="text-xs italic text-gray-500 dark:text-gray-400">제안할 항목이 없습니다.</p>`;
         } else {
             suggestWrap.innerHTML = suggestions.map(s => `
                 <div class="flex items-center justify-between gap-3 px-3 py-2 bg-amber-50/60 dark:bg-amber-900/10 border border-amber-100 dark:border-amber-800/30 rounded-xl text-xs">
                     <span>
                         <b>${escapeHtml(s.a.key)}</b> (${s.a.count}건) ↔ <b>${escapeHtml(s.b.key)}</b> (${s.b.count}건)
-                        <span class="text-gray-400 ml-1">유사도 ${(s.score * 100).toFixed(0)}%</span>
+                        <span class="text-gray-500 dark:text-gray-400 ml-1">유사도 ${(s.score * 100).toFixed(0)}%</span>
                     </span>
                     <span class="flex gap-1.5 flex-shrink-0">
-                        <button onclick="applySuggestion('${escapeJsAttr(s.a.key)}', '${escapeJsAttr(s.b.key)}')" class="px-2.5 py-1 bg-amber-500 hover:bg-amber-600 text-white font-bold rounded-lg whitespace-nowrap">
+                        <button onclick="applySuggestion('${escapeJsAttr(s.a.key)}', '${escapeJsAttr(s.b.key)}')" class="min-h-10 px-2.5 py-1 bg-amber-700 hover:bg-amber-800 text-white font-bold rounded-lg whitespace-nowrap">
                             병합 후보로 선택
                         </button>
-                        <button onclick="dismissSuggestion('${escapeJsAttr(s.a.key)}', '${escapeJsAttr(s.b.key)}')" class="px-2.5 py-1 bg-gray-200 dark:bg-dark-card hover:bg-gray-300 dark:hover:bg-dark-border text-gray-600 dark:text-gray-300 font-bold rounded-lg whitespace-nowrap">
+                        <button onclick="dismissSuggestion('${escapeJsAttr(s.a.key)}', '${escapeJsAttr(s.b.key)}')" class="min-h-10 px-2.5 py-1 bg-gray-200 dark:bg-dark-card hover:bg-gray-300 dark:hover:bg-dark-border text-gray-600 dark:text-gray-300 font-bold rounded-lg whitespace-nowrap">
                             병합 안 함
                         </button>
                     </span>
@@ -1341,10 +1375,10 @@
         selectedProductKeys.clear();
         const listWrap = document.getElementById('product-key-list');
         listWrap.innerHTML = groups.map(g => `
-            <label class="flex items-center gap-2 px-2 py-1.5 hover:bg-gray-50 dark:hover:bg-dark-card/40 rounded-lg cursor-pointer text-sm">
+            <label class="flex items-center gap-2 min-h-10 px-2 py-1.5 hover:bg-gray-50 dark:hover:bg-dark-card/40 rounded-lg cursor-pointer text-sm">
                 <input type="checkbox" value="${escapeAttr(g.key)}" onchange="toggleProductKeySelection('${escapeJsAttr(g.key)}', this.checked)" class="rounded">
                 <span class="flex-1">${escapeHtml(g.key)}</span>
-                <span class="text-xs text-gray-400">${g.count}건</span>
+                <span class="text-xs text-gray-500 dark:text-gray-400">${g.count}건</span>
             </label>
         `).join('');
         updateMergeSelectedCount();
@@ -1393,11 +1427,11 @@
                 dismissedMergePairs.push([keyA, keyB]);
                 renderProductKeyPanel(); // isPairDismissed()가 다음 렌더에서 이 쌍을 걸러낸다
             } else {
-                alert('제외 실패: ' + (data.reason || '알 수 없는 오류'));
+                showError('제외 실패: ' + (data.reason || '알 수 없는 오류'));
             }
         } catch (e) {
             if (e instanceof AuthCancelledError) return; // 사용자가 관리자 인증을 취소함 - 조용히 중단
-            alert('서버 연결에 실패했습니다. 백엔드 구현 상태를 확인해주세요.');
+            showError('서버 연결에 실패했습니다. 잠시 후 다시 시도해 주세요.');
         }
     }
 
@@ -1405,8 +1439,8 @@
         const fromKeys = Array.from(selectedProductKeys);
         const toKey = document.getElementById('merge-target-name').value.trim();
 
-        if (fromKeys.length === 0) { alert('병합할 그룹을 1개 이상 선택하세요.'); return; }
-        if (!toKey) { alert('대표 이름을 입력하세요.'); return; }
+        if (fromKeys.length === 0) { showError('병합할 그룹을 1개 이상 선택하세요.'); return; }
+        if (!toKey) { showError('대표 이름을 입력하세요.'); return; }
 
         try {
             const res = await authedFetch(LIQUOR_API + '/merge_key', {
@@ -1416,15 +1450,15 @@
             });
             const data = await res.json();
             if (data.status === 'success') {
-                alert(`${data.updated}건의 product_key가 "${data.to_key}"(으)로 병합되었습니다.`);
+                butlerToast(`${data.updated}건의 product_key가 "${data.to_key}"(으)로 병합되었습니다.`, 'success');
                 document.getElementById('merge-target-name').value = '';
                 await loadPurchases();
             } else {
-                alert('병합 실패: ' + (data.reason || '알 수 없는 오류'));
+                showError('병합 실패: ' + (data.reason || '알 수 없는 오류'));
             }
         } catch (e) {
             if (e instanceof AuthCancelledError) return; // 사용자가 관리자 인증을 취소함 - 조용히 중단
-            alert('서버 연결에 실패했습니다. 백엔드 구현 상태를 확인해주세요.');
+            showError('서버 연결에 실패했습니다. 잠시 후 다시 시도해 주세요.');
         }
     }
 
@@ -1436,7 +1470,7 @@
         const hasFile = fileInput.files && fileInput.files.length > 0;
         document.getElementById('csv-preview-btn').disabled = !hasFile;
         document.getElementById('csv-preview-btn').classList.toggle('bg-gray-200', !hasFile);
-        document.getElementById('csv-preview-btn').classList.toggle('text-gray-400', !hasFile);
+        document.getElementById('csv-preview-btn').classList.toggle('text-gray-500 dark:text-gray-400', !hasFile);
         document.getElementById('csv-preview-btn').classList.toggle('bg-indigo-600', hasFile);
         document.getElementById('csv-preview-btn').classList.toggle('text-white', hasFile);
         document.getElementById('csv-preview-result').classList.add('hidden');
@@ -1465,7 +1499,7 @@
             });
             const data = await res.json();
             if (data.status !== 'success') {
-                alert('미리보기 실패: ' + (data.message || data.reason || '알 수 없는 오류') + (data.missing ? ` (누락된 컬럼: ${data.missing.join(', ')})` : ''));
+                showError('미리보기 실패: ' + (data.message || data.reason || '알 수 없는 오류') + (data.missing ? ` (누락된 컬럼: ${data.missing.join(', ')})` : ''));
                 lastCsvPreviewOk = false;
                 return;
             }
@@ -1473,7 +1507,7 @@
             lastCsvPreviewOk = true;
         } catch (e) {
             if (e instanceof AuthCancelledError) return; // 사용자가 관리자 인증을 취소함 - 조용히 중단
-            alert('서버 연결에 실패했습니다. 백엔드 구현 상태를 확인해주세요.');
+            showError('서버 연결에 실패했습니다. 잠시 후 다시 시도해 주세요.');
             lastCsvPreviewOk = false;
         }
     }
@@ -1502,7 +1536,7 @@
                 <tr class="border-b border-gray-100 dark:border-dark-border/40">
                     <td class="py-1.5 px-2">${err.row}</td>
                     <td class="py-1.5 px-2">${escapeHtml(err.column)}</td>
-                    <td class="py-1.5 px-2 text-gray-400">${escapeHtml(err.value)}</td>
+                    <td class="py-1.5 px-2 text-gray-500 dark:text-gray-400">${escapeHtml(err.value)}</td>
                     <td class="py-1.5 px-2">${escapeHtml(err.reason)}</td>
                 </tr>
             `).join('');
@@ -1525,7 +1559,7 @@
 
     function onClickCsvExecute() {
         if (!lastCsvPreviewOk || !lastCsvFile) {
-            alert('먼저 미리보기를 실행해 결과를 확인하세요.');
+            showError('먼저 미리보기를 실행해 결과를 확인하세요.');
             return;
         }
         if (currentCsvMode() === 'replace') {
@@ -1537,8 +1571,8 @@
                     (실행 전 지금 목록을 서버에 따로 남깁니다. 최근 5번까지 보관하며, "Google 시트에서 가져오기" 칸의 "마지막 교체 전으로 되돌리기"로 되돌릴 수 있습니다.)
                 </p>`,
                 `
-                    <button onclick="closeModal()" class="px-4 py-2 text-sm font-medium text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors">취소</button>
-                    <button onclick="closeModal(); executeCsvImport();" class="px-4 py-2 bg-red-600 hover:bg-red-700 text-white text-sm font-bold rounded-xl transition-colors">전체 교체 실행</button>
+                    <button onclick="closeModal()" class="min-h-10 px-4 py-2 text-sm font-medium text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors">취소</button>
+                    <button onclick="closeModal(); executeCsvImport();" class="min-h-10 px-4 py-2 bg-red-600 hover:bg-red-700 text-white text-sm font-bold rounded-xl transition-colors">전체 교체 실행</button>
                 `
             );
         } else {
@@ -1559,7 +1593,7 @@
             });
             const data = await res.json();
             if (data.status === 'success') {
-                alert(`가져오기 완료: ${data.imported}건 저장 (총 ${data.total_after}건)`);
+                butlerToast(`가져오기 완료: ${data.imported}건 저장 (총 ${data.total_after}건)`, 'success');
                 document.getElementById('csv-preview-result').classList.add('hidden');
                 document.getElementById('csv-file-input').value = '';
                 lastCsvPreviewOk = false;
@@ -1567,11 +1601,11 @@
                 await loadPurchases();
                 if (document.getElementById('sheet-panel').open) await refreshUndo();
             } else {
-                alert('가져오기 실패: ' + (data.message || data.reason || '알 수 없는 오류'));
+                showError('가져오기 실패: ' + (data.message || data.reason || '알 수 없는 오류'));
             }
         } catch (e) {
             if (e instanceof AuthCancelledError) return; // 사용자가 관리자 인증을 취소함 - 조용히 중단
-            alert('서버 연결에 실패했습니다. 백엔드 구현 상태를 확인해주세요.');
+            showError('서버 연결에 실패했습니다. 잠시 후 다시 시도해 주세요.');
         }
     }
 
@@ -1596,16 +1630,24 @@
         toggleSheet('sheet-undo', !!(data && data.available));
     }
 
+    let undoOpen = false;
     async function undoLastReplace() {
+        if (undoOpen) return;  // 확인창이 두 번 뜨지 않게
+        undoOpen = true;
+        try { await runUndoLastReplace(); } finally { undoOpen = false; }
+    }
+
+    async function runUndoLastReplace() {
         const info = await sheetPost('/undo_replace', { dry_run: true });
         if (!info || !info.available) return;
-        if (!confirm(`${info.snapshot_at}에 남긴 목록으로 되돌립니다.\n지금 ${info.current_count}건 → 되돌린 뒤 ${info.restored_count}건\n진행할까요?`)) return;
+        const now = info.current_count === null ? '지금 목록은 읽을 수 없음' : `지금 ${info.current_count}건`;
+        if (!await butlerConfirm(`${info.snapshot_at}에 남긴 목록으로 되돌립니다.\n${now} → 되돌린 뒤 ${info.restored_count}건\n진행할까요?`, { okText: '되돌리기' })) return;
         const button = document.getElementById('sheet-undo-btn');
         button.disabled = true;
-        const data = await sheetPost('/undo_replace', { dry_run: false });
+        const data = await sheetPost('/undo_replace', { dry_run: false, snapshot_id: info.snapshot_id });
         button.disabled = false;
         if (!data) return;
-        alert(`되돌렸습니다: ${data.restored_count}건`);
+        butlerToast(`되돌렸습니다: ${data.restored_count}건`, 'success');
         toggleSheet('sheet-preview', false);
         await loadPurchases();
         await refreshUndo();
@@ -1617,12 +1659,12 @@
             const res = await authedFetch(LIQUOR_API + path, options);
             const data = await res.json();
             if (data.status !== 'success') {
-                alert(data.message || data.reason || '알 수 없는 오류');
+                showError(data.message || data.reason || '알 수 없는 오류');
                 return null;
             }
             return data;
         } catch (e) {
-            if (!(e instanceof AuthCancelledError)) alert('서버 연결에 실패했습니다.');
+            if (!(e instanceof AuthCancelledError)) showError('서버 연결에 실패했습니다.');
             return null;
         }
     }
@@ -1660,7 +1702,7 @@
 
     async function saveSheetUrl() {
         const url = document.getElementById('sheet-url-input').value.trim();
-        if (!url) { alert('시트 주소를 붙여넣어 주세요.'); return; }
+        if (!url) { showError('시트 주소를 붙여넣어 주세요.'); return; }
         const data = await sheetPost('/sheet', { url });
         if (data) {
             document.getElementById('sheet-url-input').value = '';
@@ -1700,8 +1742,8 @@
     }
 
     async function executeSheetImport() {
-        if (sheetShrink && !confirm('기록이 크게 줄어듭니다. 그래도 전체 교체할까요?')) return;
-        if (!sheetShrink && !confirm('지금 목록을 시트 내용으로 전체 교체할까요?')) return;
+        const question = sheetShrink ? '기록이 크게 줄어듭니다. 그래도 전체 교체할까요?' : '지금 목록을 시트 내용으로 전체 교체할까요?';
+        if (!await butlerConfirm(question, { okText: '전체 교체', danger: true })) return;
         const button = document.getElementById('sheet-execute-btn');
         button.disabled = true;
         const data = await sheetPost('/import_sheet', { dry_run: false, confirm_shrink: sheetShrink, ...sheetHashes });
@@ -1710,7 +1752,7 @@
             toggleSheet('sheet-preview', false);  // 다시 미리보기부터
             return;
         }
-        alert(`가져오기 완료: ${data.imported}건 저장`);
+        butlerToast(`가져오기 완료: ${data.imported}건 저장`, 'success');
         await loadSheetConfig();
         await loadPurchases();
     }
@@ -2048,7 +2090,7 @@
                     const storeSelect = document.getElementById('filter-store');
                     storeSelect.value = Array.from(storeSelect.options).some(o => o.value === label) ? label : '';
                     applyFilters();
-                    alert(`구매 이력 테이블을 "${label}" 기준으로 필터링했습니다. (필터 바의 "초기화" 버튼으로 해제할 수 있습니다)`);
+                    butlerToast(`구매 이력 테이블을 "${label}" 기준으로 필터링했습니다. (필터 바의 "초기화" 버튼으로 해제할 수 있습니다)`);
                 },
                 plugins: {
                     legend: { position: 'bottom', labels: { color: colors.text, boxWidth: 12, font: { size: 11 } } },
