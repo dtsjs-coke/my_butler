@@ -15,8 +15,9 @@ VWAP 봇 루프 스레드 비정상 종료 = 자동정지(ADR-0017) 검증 스�
   6. get_status 보조 안전장치 — running=True 인데 스레드가 이미 죽어 있으면 정지로 표시 + 영속화(1회만 알림),
      thread=None(섀도우·직접 호출)은 대상 아님
   7. 스레드 사망 → 서버 재시작(restore_active_bots) 연계: 다시 켜지지 않고 사유 표시
-  8. 대시보드 START(api_control) 직후 스레드가 죽어, 뒤늦은 '가동 중' 저장이 자동정지 기록을 덮어쓴 경우 →
-     다음 상태 조회가 한 번 되살림. 사용자가 다시 START 하면 되살리지 않음
+  8. 대시보드 START(api_control) 직후 스레드가 죽어도 자동정지 기록이 남음(저장 → start() 순서, ADR-0018).
+     그래도 다른 저장이 기록을 덮어쓴 경우에는 다음 상태 조회가 한 번 되살림. 사용자가 다시 START 하면
+     (저장과 start() 사이에 상태 조회가 끼어들어도) 되살리지 않음
   9. start() 안에서 스레드 생성 자체가 실패(can't start new thread) → 상태 조회가 정지로 처리
  10. 네트워크 연결 시도 0회, 운영 data/ 해시 전후 동일
 
@@ -146,13 +147,22 @@ def test_real_load_tracked_crash():
 
     # 사용자가 원인을 고치고 다시 START 할 수 있어야 함('이미 가동 중'으로 막히지 않음)
     bot._load_tracked = lambda: None
+    entered = threading.Event()
+    bot._loop_step = entered.set
+    VwapConfigManager.set_run_state("REAL", True, auto_stop=None)   # START API 와 같은 순서: 저장 → start()
     again = bot.start()
     t2 = bot.thread
+    ran = entered.wait(WAIT)             # 첫 주기에 실제로 들어간 뒤에 멈춘다(스레드 시작 속도에 기대지 않음)
     alive2 = t2.is_alive()
+    raw = raw_config()
     bot.stop()
     t2.join(WAIT)
     check("원인 해소 후 다시 START 가능 → 정상 가동 → STOP 으로 정상 종료",
-          again is True and alive2 and not t2.is_alive() and steps, f"again={again} alive={alive2}")
+          again is True and alive2 and not t2.is_alive() and ran, f"again={again} alive={alive2}")
+    # 위에서 사망 기록은 정상 저장됐고 상태 조회도 그 문구를 쓰지 않았다 → start() 가 지우지 않으면 여기서 되살아난다
+    st = bot.get_status()
+    check("사망 → 기록 저장 → 다시 START → STOP → 상태 조회: 옛 사망 기록이 되살아나지 않음",
+          raw_config() == raw and "비정상 종료" not in st["reason_text"], st["reason_text"][:80])
 
 
 def test_virtual_finally_crash():
@@ -348,7 +358,7 @@ def test_crash_then_restart():
 
 
 def test_start_api_overwrites_record():
-    print("\n8. START API 의 늦은 저장이 자동정지 기록을 덮어쓴 경우 → 상태 조회가 복원")
+    print("\n8. START 직후 스레드 사망 → 기록 유지 / 다른 저장이 덮어쓴 경우 → 상태 조회가 복원")
     import api.vwap_api as vapi              # 7번에서 이미 안전하게 import 됨
     from flask import Flask
     from core.vwap.crypto import VwapCrypto
@@ -362,7 +372,7 @@ def test_start_api_overwrites_record():
 
     def start_then_die():
         ok = real_start()
-        bot.thread.join(WAIT)                # 스레드 사망·영속화가 api_control 의 저장보다 먼저 끝나는 순서를 고정
+        bot.thread.join(WAIT)                # START 요청이 끝나기 전에 스레드 사망·영속화까지 끝나는 순서를 고정
         return ok
 
     bot.start = start_then_die
@@ -374,12 +384,35 @@ def test_start_api_overwrites_record():
     vapi.real_bot = bot
     try:
         r = cli.post("/vwap/api/control", json={"action": "start", "mode": "REAL"})
+        kept = read_file_config()
+        check("START 200 직후 스레드가 죽어도 자동정지 기록이 파일에 남음(API 저장이 덮지 않음)",
+              r.status_code == 200 and kept.get("real_is_running") is False and bot.running is False
+              and (kept.get("real_auto_stop") or {}).get("reason_code") == "THREAD_CRASH", f"{r.status_code}")
+
+        # 다시 START: '가동 중' 저장과 start() 사이에 대시보드의 상태 조회가 끼어드는 순서를 고정
+        bot._load_tracked = lambda: None
+
+        def status_then_start():
+            bot.get_status()
+            return real_start()
+
+        bot.start = status_then_start
+        r = cli.post("/vwap/api/control", json={"action": "start", "mode": "REAL"})
+        again = read_file_config()
+        check("다시 START 도중 상태 조회가 끼어들어도 가동 중으로 저장됨(옛 기록이 되살아나지 않음)",
+              r.status_code == 200 and bot.running is True and again.get("real_is_running") is True
+              and again.get("real_auto_stop") is None, f"{again.get('real_auto_stop')}")
+        t = bot.thread
+        bot.stop()
+        t.join(WAIT)
+        del bot._load_tracked                # 다시 원래의 손상된 파일 읽기로
+        bot.start = start_then_die
+        events.clear()
+        cli.post("/vwap/api/control", json={"action": "start", "mode": "REAL"})
     finally:
         vapi.real_bot = orig_bot
+    VwapConfigManager.set_run_state("REAL", True, auto_stop=None)   # 다른 저장이 기록을 덮어쓴 상황
     clobbered = read_file_config()
-    check("전제: START 200, API 저장이 기록을 덮어씀(is_running=True, 기록 없음), 메모리는 정지",
-          r.status_code == 200 and clobbered.get("real_is_running") is True
-          and clobbered.get("real_auto_stop") is None and bot.running is False, f"{r.status_code}")
     st = bot.get_status()
     after = read_file_config()
     check("상태 조회 후 real_is_running=False + 자동정지 기록 복원(원래 예외 이름 유지)",

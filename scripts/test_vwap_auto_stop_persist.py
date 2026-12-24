@@ -119,7 +119,7 @@ def test_real_panic_persists():
     seed_config(real_is_running=True, virtual_1_is_running=True, real_ticker="TEST", real_n_percent=1.7)
     before = read_file_config()
     bot, fake, alive1, flag_at_market = run_real_panic(make_config("real", initial_balance=1000.0,
-                                                                   max_daily_loss_limit=5.0, x_percent=50.0))
+                                                                   max_daily_loss_limit=5.0, x_percent=20.0))
     after = read_file_config()
     rec = after.get("real_auto_stop") or {}
     check("주기1 정상 가동, 주기2 패닉으로 메모리상 정지", alive1 is True and bot.running is False)
@@ -143,7 +143,7 @@ def test_virtual_panic_persists():
     VwapConfigManager.save_trades([{"trade_id": "v_seed", "timestamp": "2026-10-05 09:00:00", "ticker": "TEST",
                                     "side": "BUY", "price": 100.0, "qty": 50, "pnl": 0.0, "roi": 0.0}], "VIRTUAL_2")
     fake = FakeTossBroker("test_id", "test_secret", "1")
-    with Patched(make_config("virtual_2", initial_balance=10000.0, max_daily_loss_limit=5.0, x_percent=50.0), fake):
+    with Patched(make_config("virtual_2", initial_balance=10000.0, max_daily_loss_limit=5.0, x_percent=20.0), fake):
         bot = VWAPBot("VIRTUAL_2")
         bot.running = True
         fake.candles = make_candles([100.0] * 31)
@@ -229,7 +229,7 @@ def test_panic_then_restart(vapi):
     print("\n4. 패닉 → 서버 재시작 연계")
     h.reset_data_dir()
     seed_config(real_is_running=True)
-    run_real_panic(make_config("real", initial_balance=1000.0, max_daily_loss_limit=5.0, x_percent=50.0))
+    run_real_panic(make_config("real", initial_balance=1000.0, max_daily_loss_limit=5.0, x_percent=20.0))
     started = run_restore(vapi)
     check("REAL 패닉 후 restore_active_bots → REAL 이 다시 켜지지 않음 (버그 재현 시나리오)", "REAL" not in started,
           f"{started}")
@@ -364,7 +364,7 @@ def test_persist_failure_alerts():
     VwapConfigManager.set_run_state = classmethod(lambda cls, *a, **k: False)
     emitted = []
     try:
-        with Patched(make_config("virtual_1", initial_balance=10000.0, max_daily_loss_limit=5.0, x_percent=50.0), fake):
+        with Patched(make_config("virtual_1", initial_balance=10000.0, max_daily_loss_limit=5.0, x_percent=20.0), fake):
             bot = VWAPBot("VIRTUAL_1")
             orig_emit = bot._emit
             bot._emit = lambda etype, *a, **k: (emitted.append((etype, a[1] if len(a) > 1 else "")), orig_emit(etype, *a, **k))[1]

@@ -214,7 +214,7 @@ def make_config(prefix, **overrides):
         "ticker": "TEST", "market": "US", "interval": "1m",
         "n_percent": 1.0, "m_percent": 1.0, "x_percent": 2.0, "k_percent": 10.0,
         "reset_time": "22:30", "start_time": "", "initial_balance": 10000.0,
-        "max_daily_loss_limit": 50.0,
+        "max_daily_loss_limit": 20.0,
         "use_adx_filter": False, "use_rsi_filter": False, "use_vwap_band": False,
     }
     base.update(overrides)
@@ -487,7 +487,7 @@ def test_real_daily_loss():
     fake = FakeTossBroker("test_id", "test_secret", "1")
     # 계좌 현금은 100만 달러로 크지만, 봇 자본금(initial_balance)은 1000
     fake.balance = {"cash": 1_000_000.0, "holdings": {"TEST": {"qty": 10, "entry_price": 100.0}}}
-    cfg = make_config("real", initial_balance=1000.0, max_daily_loss_limit=5.0, x_percent=50.0)
+    cfg = make_config("real", initial_balance=1000.0, max_daily_loss_limit=5.0, x_percent=20.0)
     with Patched(cfg, fake):
         bot = VWAPBot("REAL")
         bot.running = True
@@ -518,7 +518,7 @@ def test_real_daily_loss():
     VwapConfigManager.save_trades([{"trade_id": "v_seed", "timestamp": "2026-10-05 09:00:00", "ticker": "TEST",
                                     "side": "BUY", "price": 100.0, "qty": 50, "pnl": 0.0, "roi": 0.0}], "VIRTUAL_1")
     fake = FakeTossBroker("test_id", "test_secret", "1")
-    with Patched(make_config("virtual_1", initial_balance=10000.0, max_daily_loss_limit=5.0, x_percent=50.0), fake):
+    with Patched(make_config("virtual_1", initial_balance=10000.0, max_daily_loss_limit=5.0, x_percent=20.0), fake):
         bot = VWAPBot("VIRTUAL_1")
         bot.running = True
         fake.candles = make_candles([100.0] * 31)
@@ -619,7 +619,7 @@ def test_panic_all_fail():
     reset_data_dir()
     fake = FakeTossBroker("test_id", "test_secret", "1")
     fake.balance = {"cash": 1_000_000.0, "holdings": {"TEST": {"qty": 10, "entry_price": 100.0}}}
-    cfg = make_config("real", initial_balance=1000.0, max_daily_loss_limit=5.0, x_percent=50.0)
+    cfg = make_config("real", initial_balance=1000.0, max_daily_loss_limit=5.0, x_percent=20.0)
     lh = ListHandler()
     logging.getLogger("vwap_bot_real").addHandler(lh)
     try:
@@ -647,7 +647,7 @@ def test_stop_loss_when_open_orders_fail():
     reset_data_dir()
     fake = FakeTossBroker("test_id", "test_secret", "1")
     fake.balance = {"cash": 5000.0, "holdings": {"TEST": {"qty": 10, "entry_price": 100.0}}}
-    cfg = make_config("real", initial_balance=1000.0, max_daily_loss_limit=50.0, x_percent=2.0)
+    cfg = make_config("real", initial_balance=1000.0, max_daily_loss_limit=20.0, x_percent=2.0)
     with Patched(cfg, fake):
         bot = VWAPBot("REAL")
         bot.running = True

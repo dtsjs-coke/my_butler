@@ -857,10 +857,11 @@ def test_a14_password_hash():
         _set_stored_hash(h1)
 
         # 비밀번호 변경 경로
-        r = admin().post("/vwap/api/config", json={"new_admin_password": "new-pw-1"})
+        # (ADR-0018) 현재 비밀번호 확인 + 새 비밀번호 10자 이상
+        r = admin().post("/vwap/api/config", json={"new_admin_password": "new-pw-0001", "current_password": "test-pw"})
         nh = _file_hash()
         check("/vwap/api/config 비밀번호 변경 → 새 형식 저장", r.status_code == 200 and (nh or "").startswith("scrypt$"), (r.status_code, (nh or "")[:8]))
-        check("변경한 비밀번호로 로그인 200, 옛 비밀번호 401", _login("new-pw-1").status_code == 200 and _login("test-pw").status_code == 401)
+        check("변경한 비밀번호로 로그인 200, 옛 비밀번호 401", _login("new-pw-0001").status_code == 200 and _login("test-pw").status_code == 401)
         r = admin().post("/vwap/api/config", json={"new_admin_password": 12345})
         check("비문자열 새 비밀번호 → 400, 해시 그대로", r.status_code == 400 and _file_hash() == nh, r.status_code)
 
@@ -999,11 +1000,11 @@ def test_a16_no_default_password():
             VwapConfigManager.load_config()
         check("다시 미설정으로 바뀌면 경고 1회(전환당 1회)", len(_warns()) == 1, len(_warns()))
 
-        # 미설정 상태에서 (기존 세션으로) 비밀번호 변경 → 그 비밀번호로 로그인
-        r = admin().post("/vwap/api/config", json={"new_admin_password": "changed-pw"})
-        check("미설정 상태에서 new_admin_password 변경 → 새 형식 저장, 로그인 200, 기본 비밀번호 401",
-              r.status_code == 200 and (_file_hash() or "").startswith("scrypt$")
-              and _login("changed-pw").status_code == 200 and _login(public_default).status_code == 401)
+        # (ADR-0018) 미설정 상태에서는 확인할 현재 비밀번호가 없으므로 화면에서 새로 만들 수 없다 → 복구는 .env 로만
+        r = admin().post("/vwap/api/config", json={"new_admin_password": "changed-pw", "current_password": public_default})
+        check("미설정 상태에서 new_admin_password 변경 → 403, 해시 그대로, 로그인 401",
+              r.status_code == 403 and not _file_hash()
+              and _login("changed-pw").status_code == 401 and _login(public_default).status_code == 401)
 
         # 정상 해시가 있는 기존 경로(운영 S9 와 같은 상태): .env 값과 무관하게 파일 해시가 이긴다, 경고 없음
         normal = VwapCrypto.hash_password("normal-pw")

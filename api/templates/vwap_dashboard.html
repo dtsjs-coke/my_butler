@@ -1049,7 +1049,7 @@
                     </div>
                     <div style="border-top: 1px solid var(--border-color); padding-top: 12px; display: flex; justify-content: space-between; font-size: 12px;">
                         <span>누적 가상 수익률: <strong id="ov_v_roi" class="neutral-trend">+0.00%</strong></span>
-                        <span>거래 완료: <strong id="ov_v_trades" style="color:white;">0회</strong></span>
+                        <span>체결: <strong id="ov_v_trades" style="color:white;">0회</strong></span>
                     </div>
                 </div>
 
@@ -1110,7 +1110,10 @@
                             </div>
                             <span id="ov_r_ratio_txt" style="font-weight: bold;">0%</span>
                         </div>
-                        <div>실거래 횟수: <strong id="ov_r_trades" style="color:white;">0회</strong></div>
+                        <div style="text-align: right;">
+                            <div>실거래 체결: <strong id="ov_r_trades" style="color:white;">0회</strong></div>
+                            <div>승률 (청산 횟수): <strong id="ov_r_win_rate" style="color:white;">-</strong></div>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -1191,7 +1194,7 @@
                     <div class="status-box-value" id="v_sum_roi" style="font-size: 14px; font-weight: bold;">0.00%</div>
                 </div>
                 <div class="status-box" style="background: rgba(255,255,255,0.01); padding: 10px; border-radius: 8px;">
-                    <div class="status-box-title" style="font-size: 12px;">합산 승률 (체결수)</div>
+                    <div class="status-box-title" style="font-size: 12px;">합산 승률 (청산 횟수)</div>
                     <div class="status-box-value" id="v_sum_win_rate" style="font-size: 13px; font-weight: bold;">0% (0회)</div>
                 </div>
             </div>
@@ -1235,7 +1238,7 @@
                         </div>
                         <div class="form-group">
                             <label>VWAP 리셋 시각</label>
-                            <input type="text" id="cfg_v_reset_time" placeholder="ex: 22:30" required>
+                            <input type="text" id="cfg_v_reset_time" placeholder="ex: 22:30" pattern="([01]?[0-9]|2[0-3]):[0-5]?[0-9]" title="시:분 (예: 22:30)" required>
                             <div class="hint reset-hint">미국 종목 22:30/23:30은 서머타임 자동 전환</div>
                         </div>
                     </div>
@@ -1243,7 +1246,7 @@
                     <div class="form-row">
                         <div class="form-group">
                             <label>거래 시작 시각 (대기 설정)</label>
-                            <input type="text" id="cfg_v_start_time" placeholder="ex: 23:50 (미입력 시 즉시)">
+                            <input type="text" id="cfg_v_start_time" placeholder="ex: 23:50 (미입력 시 즉시)" pattern="([01]?[0-9]|2[0-3]):[0-5]?[0-9]" title="시:분 (예: 23:50), 비우면 즉시">
                         </div>
                         <div class="form-group">
                             <!-- 우측 빈칸으로 균형 유지 -->
@@ -1253,33 +1256,39 @@
                     <div class="form-row">
                         <div class="form-group">
                             <label id="lbl_v_initial_balance">가상 원금 (원/달러)</label>
-                            <input type="number" id="cfg_v_initial_balance" required>
+                            <input type="number" step="any" min="0" max="10000000000" id="cfg_v_initial_balance" required>
+                            <div class="hint">허용 0~100억</div>
                         </div>
                         <div class="form-group">
                             <label>투자 비중 (K %)</label>
-                            <input type="number" step="0.1" id="cfg_v_k_percent" required>
+                            <input type="number" step="0.1" min="0.1" max="100" id="cfg_v_k_percent" required>
+                            <div class="hint">허용 0.1~100</div>
                         </div>
                     </div>
 
                     <div class="form-row">
                         <div class="form-group">
                             <label>매수 이격률 (N %)</label>
-                            <input type="number" step="0.01" id="cfg_v_n_percent" required>
+                            <input type="number" step="0.01" min="0" max="20" id="cfg_v_n_percent" required>
+                            <div class="hint">허용 0~20</div>
                         </div>
                         <div class="form-group">
                             <label>매도 이격률 (M %)</label>
-                            <input type="number" step="0.01" id="cfg_v_m_percent" required>
+                            <input type="number" step="0.01" min="0" max="20" id="cfg_v_m_percent" required>
+                            <div class="hint">허용 0~20</div>
                         </div>
                     </div>
 
                     <div class="form-row">
                         <div class="form-group">
                             <label>손절 비율 (X %)</label>
-                            <input type="number" step="0.01" id="cfg_v_x_percent" required>
+                            <input type="number" step="0.01" min="0.1" max="20" id="cfg_v_x_percent" required>
+                            <div class="hint">허용 0.1~20</div>
                         </div>
                         <div class="form-group">
                             <label>일 최대 손실한도 (%)</label>
-                            <input type="number" step="0.1" id="cfg_v_max_daily_loss" required>
+                            <input type="number" step="0.1" min="0.1" max="20" id="cfg_v_max_daily_loss" required>
+                            <div class="hint">허용 0.1~20</div>
                         </div>
                     </div>
 
@@ -1294,11 +1303,11 @@
                         <div class="form-row" id="v_filters_params" style="font-size: 12px;">
                             <div class="form-group">
                                 <label style="font-size: 12px;">ADX Lmt</label>
-                                <input type="number" step="0.1" id="cfg_v_adx_th" style="padding: 6px;" placeholder="25">
+                                <input type="number" step="0.1" min="0" max="100" title="허용 0~100" id="cfg_v_adx_th" style="padding: 6px;" placeholder="25">
                             </div>
                             <div class="form-group">
                                 <label style="font-size: 12px;">RSI Lmt</label>
-                                <input type="number" step="0.1" id="cfg_v_rsi_th" style="padding: 6px;" placeholder="30">
+                                <input type="number" step="0.1" min="0" max="100" title="허용 0~100" id="cfg_v_rsi_th" style="padding: 6px;" placeholder="30">
                             </div>
                         </div>
                         <div class="form-row" style="font-size: 12px;">
@@ -1498,7 +1507,7 @@
                         </div>
                         <div class="form-group">
                             <label>VWAP 리셋 시각</label>
-                            <input type="text" id="cfg_r_reset_time" placeholder="ex: 22:30" required>
+                            <input type="text" id="cfg_r_reset_time" placeholder="ex: 22:30" pattern="([01]?[0-9]|2[0-3]):[0-5]?[0-9]" title="시:분 (예: 22:30)" required>
                             <div class="hint reset-hint">미국 종목 22:30/23:30은 서머타임 자동 전환</div>
                         </div>
                     </div>
@@ -1506,7 +1515,7 @@
                     <div class="form-row">
                         <div class="form-group">
                             <label>거래 시작 시각 (대기 설정)</label>
-                            <input type="text" id="cfg_r_start_time" placeholder="ex: 23:50 (미입력 시 즉시)">
+                            <input type="text" id="cfg_r_start_time" placeholder="ex: 23:50 (미입력 시 즉시)" pattern="([01]?[0-9]|2[0-3]):[0-5]?[0-9]" title="시:분 (예: 23:50), 비우면 즉시">
                         </div>
                         <div class="form-group">
                             <!-- 우측 빈칸으로 균형 유지 -->
@@ -1516,33 +1525,39 @@
                     <div class="form-row">
                         <div class="form-group">
                             <label id="lbl_r_initial_balance">기준 자본금 (원/달러)</label>
-                            <input type="number" id="cfg_r_initial_balance" required>
+                            <input type="number" step="any" min="0" max="10000000000" id="cfg_r_initial_balance" required>
+                            <div class="hint">허용 0~100억 (0 = 실제 현금 사용)</div>
                         </div>
                         <div class="form-group">
                             <label>투자 비중 (K %)</label>
-                            <input type="number" step="0.1" id="cfg_r_k_percent" required>
+                            <input type="number" step="0.1" min="0.1" max="100" id="cfg_r_k_percent" required>
+                            <div class="hint">허용 0.1~100</div>
                         </div>
                     </div>
 
                     <div class="form-row">
                         <div class="form-group">
                             <label>매수 이격률 (N %)</label>
-                            <input type="number" step="0.01" id="cfg_r_n_percent" required>
+                            <input type="number" step="0.01" min="0" max="20" id="cfg_r_n_percent" required>
+                            <div class="hint">허용 0~20</div>
                         </div>
                         <div class="form-group">
                             <label>매도 이격률 (M %)</label>
-                            <input type="number" step="0.01" id="cfg_r_m_percent" required>
+                            <input type="number" step="0.01" min="0" max="20" id="cfg_r_m_percent" required>
+                            <div class="hint">허용 0~20</div>
                         </div>
                     </div>
 
                     <div class="form-row">
                         <div class="form-group">
                             <label>손절 비율 (X %)</label>
-                            <input type="number" step="0.01" id="cfg_r_x_percent" required>
+                            <input type="number" step="0.01" min="0.1" max="20" id="cfg_r_x_percent" required>
+                            <div class="hint">허용 0.1~20</div>
                         </div>
                         <div class="form-group">
                             <label>일 최대 손실한도 (%)</label>
-                            <input type="number" step="0.1" id="cfg_r_max_daily_loss" required>
+                            <input type="number" step="0.1" min="0.1" max="20" id="cfg_r_max_daily_loss" required>
+                            <div class="hint">허용 0.1~20</div>
                         </div>
                     </div>
 
@@ -1557,11 +1572,11 @@
                         <div class="form-row" id="r_filters_params" style="font-size: 12px;">
                             <div class="form-group">
                                 <label style="font-size: 12px;">ADX Lmt</label>
-                                <input type="number" step="0.1" id="cfg_r_adx_th" style="padding: 6px;" placeholder="25">
+                                <input type="number" step="0.1" min="0" max="100" title="허용 0~100" id="cfg_r_adx_th" style="padding: 6px;" placeholder="25">
                             </div>
                             <div class="form-group">
                                 <label style="font-size: 12px;">RSI Lmt</label>
-                                <input type="number" step="0.1" id="cfg_r_rsi_th" style="padding: 6px;" placeholder="30">
+                                <input type="number" step="0.1" min="0" max="100" title="허용 0~100" id="cfg_r_rsi_th" style="padding: 6px;" placeholder="30">
                             </div>
                         </div>
                         <div class="form-row" style="font-size: 12px;">
@@ -1900,8 +1915,17 @@
                     <input type="password" id="sec_toss_account_seq" placeholder="X-Tossinvest-Account 헤더 식별값">
                 </div>
                 <div class="form-group" style="margin-top: 8px; border-top: 1px solid var(--border-color); padding-top: 12px;">
-                    <label>대시보드 로그인 비밀번호 변경</label>
-                    <input type="password" id="sec_new_admin_password" placeholder="새로운 로그인 비밀번호 입력 시에만 기입">
+                    <label for="sec_new_admin_password">대시보드 로그인 비밀번호 변경</label>
+                    <input type="password" id="sec_new_admin_password" autocomplete="new-password" placeholder="바꿀 때만 입력 (10자 이상)">
+                </div>
+                <div class="form-group">
+                    <label for="sec_new_admin_password2">새 비밀번호 확인</label>
+                    <input type="password" id="sec_new_admin_password2" autocomplete="new-password" placeholder="새 비밀번호를 한 번 더 입력">
+                </div>
+                <div class="form-group" style="margin-top: 8px; border-top: 1px solid var(--border-color); padding-top: 12px;">
+                    <label for="sec_current_password">현재 비밀번호</label>
+                    <input type="password" id="sec_current_password" autocomplete="current-password" placeholder="지금 로그인에 쓰는 비밀번호">
+                    <div class="hint">토스 키·계좌나 비밀번호를 바꿀 때 필요합니다. 비밀번호를 바꾸면 다른 기기의 로그인은 모두 풀립니다.</div>
                 </div>
                 <button type="submit" class="btn-submit-config" style="background: linear-gradient(135deg, var(--accent-purple) 0%, #6d28d9 100%);">
                     설정 값 암호화 및 저장
@@ -2154,18 +2178,18 @@
             document.getElementById('cfg_v_interval').value = cfg[`${p}_interval`] || "1m";
             document.getElementById('cfg_v_reset_time').value = cfg[`${p}_reset_time`] || "22:30";
             document.getElementById('cfg_v_start_time').value = cfg[`${p}_start_time`] || "";
-            document.getElementById('cfg_v_initial_balance').value = cfg[`${p}_initial_balance`] || 10000000;
-            document.getElementById('cfg_v_k_percent').value = cfg[`${p}_k_percent`] || 10;
-            document.getElementById('cfg_v_n_percent').value = cfg[`${p}_n_percent`] || 1.0;
-            document.getElementById('cfg_v_m_percent').value = cfg[`${p}_m_percent`] || 1.0;
-            document.getElementById('cfg_v_x_percent').value = cfg[`${p}_x_percent`] || 2.0;
-            document.getElementById('cfg_v_max_daily_loss').value = cfg[`${p}_max_daily_loss_limit`] || 5.0;
+            document.getElementById('cfg_v_initial_balance').value = cfg[`${p}_initial_balance`] ?? 10000000;
+            document.getElementById('cfg_v_k_percent').value = cfg[`${p}_k_percent`] ?? 10;
+            document.getElementById('cfg_v_n_percent').value = cfg[`${p}_n_percent`] ?? 1.0;
+            document.getElementById('cfg_v_m_percent').value = cfg[`${p}_m_percent`] ?? 1.0;
+            document.getElementById('cfg_v_x_percent').value = cfg[`${p}_x_percent`] ?? 2.0;
+            document.getElementById('cfg_v_max_daily_loss').value = cfg[`${p}_max_daily_loss_limit`] ?? 5.0;
             
             document.getElementById('cfg_v_use_adx').checked = cfg[`${p}_use_adx_filter`] || false;
             document.getElementById('cfg_v_use_rsi').checked = cfg[`${p}_use_rsi_filter`] || false;
             document.getElementById('cfg_v_use_band').checked = cfg[`${p}_use_vwap_band`] || false;
-            document.getElementById('cfg_v_adx_th').value = cfg[`${p}_adx_threshold`] || 25.0;
-            document.getElementById('cfg_v_rsi_th').value = cfg[`${p}_rsi_threshold`] || 30.0;
+            document.getElementById('cfg_v_adx_th').value = cfg[`${p}_adx_threshold`] ?? 25.0;
+            document.getElementById('cfg_v_rsi_th').value = cfg[`${p}_rsi_threshold`] ?? 30.0;
             document.getElementById('cfg_v_discord_notify').checked = cfg.virtual_discord_notify === true;   // 기본 false
             
             updateTickerLabels();
@@ -2190,18 +2214,18 @@
                     document.getElementById('cfg_r_interval').value = cfg.real_interval || "1m";
                     document.getElementById('cfg_r_reset_time').value = cfg.real_reset_time || "22:30";
                     document.getElementById('cfg_r_start_time').value = cfg.real_start_time || "";
-                    document.getElementById('cfg_r_initial_balance').value = cfg.real_initial_balance || 10000000;
-                    document.getElementById('cfg_r_k_percent').value = cfg.real_k_percent || 10;
-                    document.getElementById('cfg_r_n_percent').value = cfg.real_n_percent || 1.0;
-                    document.getElementById('cfg_r_m_percent').value = cfg.real_m_percent || 1.0;
-                    document.getElementById('cfg_r_x_percent').value = cfg.real_x_percent || 2.0;
-                    document.getElementById('cfg_r_max_daily_loss').value = cfg.real_max_daily_loss_limit || 5.0;
+                    document.getElementById('cfg_r_initial_balance').value = cfg.real_initial_balance ?? 10000000;
+                    document.getElementById('cfg_r_k_percent').value = cfg.real_k_percent ?? 10;
+                    document.getElementById('cfg_r_n_percent').value = cfg.real_n_percent ?? 1.0;
+                    document.getElementById('cfg_r_m_percent').value = cfg.real_m_percent ?? 1.0;
+                    document.getElementById('cfg_r_x_percent').value = cfg.real_x_percent ?? 2.0;
+                    document.getElementById('cfg_r_max_daily_loss').value = cfg.real_max_daily_loss_limit ?? 5.0;
                     
                     document.getElementById('cfg_r_use_adx').checked = cfg.real_use_adx_filter || false;
                     document.getElementById('cfg_r_use_rsi').checked = cfg.real_use_rsi_filter || false;
                     document.getElementById('cfg_r_use_band').checked = cfg.real_use_vwap_band || false;
-                    document.getElementById('cfg_r_adx_th').value = cfg.real_adx_threshold || 25.0;
-                    document.getElementById('cfg_r_rsi_th').value = cfg.real_rsi_threshold || 30.0;
+                    document.getElementById('cfg_r_adx_th').value = cfg.real_adx_threshold ?? 25.0;
+                    document.getElementById('cfg_r_rsi_th').value = cfg.real_rsi_threshold ?? 30.0;
                     document.getElementById('cfg_r_discord_notify').checked = cfg.real_discord_notify !== false;   // 기본 true
 
                     // 보안 설정 바인딩
@@ -2243,9 +2267,17 @@
             updateCurrencyLabels();
         }
 
+        // 서버가 알려 준 실패 이유. 이유가 없으면(HTML 오류 페이지 등) 대신 보여 줄 문구
+        async function failReason(response, fallback) {
+            const data = await response.json().catch(() => ({}));
+            return (data && data.message) || fallback;
+        }
+
         // 2. 설정 업데이트 전송
         async function saveConfig(event, mode) {
             event.preventDefault();
+            if (mode === "REAL" && r_is_running
+                && !confirm("실거래 봇이 지금 가동 중입니다.\n저장하면 1분 안에 바뀐 설정으로 실제 매매를 이어갑니다. 저장할까요?")) return;
             const prefix = mode === "VIRTUAL" ? "v" : "r";
             const modeLower = mode === "VIRTUAL" ? activeVirtualTab.toLowerCase() : "real";
             
@@ -2289,7 +2321,7 @@
                     loadConfig();
                     fetchStatus();
                 } else {
-                    alert("설정 저장에 실패하였습니다.");
+                    alert("설정을 저장하지 못했습니다.\n" + await failReason(response, "잠시 후 다시 시도해 주세요."));
                 }
             } catch (err) {
                 alert("네트워크 통신 에러: " + err);
@@ -2299,6 +2331,13 @@
         // 3. 자격증명 및 API 키 보안 저장 (모달 전용)
         async function saveSecurityConfig(event) {
             event.preventDefault();
+            const newPw = document.getElementById('sec_new_admin_password').value;
+            if (newPw !== document.getElementById('sec_new_admin_password2').value) {
+                alert("새 비밀번호와 확인 칸이 서로 다릅니다. 다시 입력해 주세요.");
+                return;
+            }
+            if (r_is_running && !confirm("실거래 봇이 지금 가동 중입니다.\n토스 키나 계좌를 바꾸면 1분 안에 실제 매매에 반영됩니다. 저장할까요?")) return;
+
             const btn = document.querySelector('#securityForm button');
             btn.disabled = true;
             btn.textContent = "보안 자격증명 암호화 중...";
@@ -2309,10 +2348,9 @@
                 toss_account_seq: document.getElementById('sec_toss_account_seq').value
             };
 
-            const newPw = document.getElementById('sec_new_admin_password').value;
-            if (newPw) {
-                payload.new_admin_password = newPw;
-            }
+            if (newPw) payload.new_admin_password = newPw;
+            const currentPw = document.getElementById('sec_current_password').value;
+            if (currentPw) payload.current_password = currentPw;
 
             try {
                 const response = await fetch('/vwap/api/config', {
@@ -2323,12 +2361,14 @@
                 
                 if (response.ok) {
                     alert("인증 정보가 대칭키로 안전하게 암호화되어 디스크에 보관되었습니다.");
-                    document.getElementById('sec_new_admin_password').value = "";
+                    ['sec_new_admin_password', 'sec_new_admin_password2', 'sec_current_password'].forEach(id => {
+                        document.getElementById(id).value = "";
+                    });
                     closeSecurityModal();
                     loadConfig();
                     fetchStatus();
                 } else {
-                    alert("설정 저장에 실패하였습니다.");
+                    alert("설정을 저장하지 못했습니다.\n" + await failReason(response, "잠시 후 다시 시도해 주세요."));
                 }
             } catch (err) {
                 alert("통신 에러: " + err);
@@ -2436,6 +2476,7 @@
             WAIT_START_TIME:  { cls: 'gray',   icon: '⏰', label: '거래 시작 시각 대기' },
             BUDGET_SHORT:     { cls: 'orange', icon: '💸', label: '매수 예산 부족' },
             DAILY_LOSS_STOP:  { cls: 'red',    icon: '⛔', label: '일 손실한도 도달 · 정지' },
+            CONFIG_INVALID:   { cls: 'red',    icon: '🧯', label: '설정 값 오류 · 신규 매수 중단' },
             THREAD_CRASH:     { cls: 'red',    icon: '💥', label: '루프 스레드 비정상 종료 · 정지' },
             DATA_UNAVAILABLE: { cls: 'red',    icon: '⚠️', label: '시세 데이터 불가' },
             DATA_UNTRUSTED:   { cls: 'red',    icon: '🧪', label: '시세 출처 신뢰 불가 · 매매 보류' },
@@ -2857,6 +2898,11 @@
         // 탭이 숨겨진 동안 폴링 중지, 복귀 시 즉시 갱신
         function pollIfVisible(fn) { return () => { if (!document.hidden) fn(); }; }
 
+        // 승률의 분모는 청산(매도·손절) 건수. 매수 체결은 아직 결과가 없으므로 세지 않음
+        function winRateText(m) {
+            return m.closed_trades > 0 ? `${m.win_rate.toFixed(1)}% (${m.closed_trades}회)` : '- (청산 0회)';
+        }
+
         function updateDOM(data) {
             const vBot = data.virtual_bot;  // 하위 호환용 (VIRTUAL_1)
             const vBots = data.virtual_bots;
@@ -2899,7 +2945,7 @@
             const vSumRoiEl = document.getElementById('v_sum_roi');
             vSumRoiEl.textContent = (vSum.roi >= 0 ? "+" : "") + vSum.roi.toFixed(2) + "%";
             vSumRoiEl.className = vSum.roi >= 0 ? "up-trend" : "down-trend";
-            document.getElementById('v_sum_win_rate').textContent = `${vSum.win_rate.toFixed(1)}% (${vSum.total_trades}회)`;
+            document.getElementById('v_sum_win_rate').textContent = winRateText(vSum);
 
             // --------------------------
             // [종합 현황 탭 업데이트]
@@ -2969,6 +3015,7 @@
                 rBotRoiEl.className = metrics.real.bot_roi >= 0 ? "up-trend" : "down-trend";
 
                 document.getElementById('ov_r_trades').textContent = metrics.real.total_trades + "회";
+                document.getElementById('ov_r_win_rate').textContent = winRateText(metrics.real);
 
                 if (isRealAssetVisible) {
                     document.getElementById('ov_r_total_asset').textContent = formatCurrency(metrics.real.total_asset, rBot.market);
@@ -3108,23 +3155,49 @@
             }
         }
 
+        // 실거래 시작 전 확인창. 화면 입력칸이 아니라 서버에 '저장된' 설정을 새로 읽어 보여 준다(봇은 저장된 값으로 매매하므로)
+        async function confirmRealStart() {
+            const response = await fetch('/vwap/api/config', { cache: 'no-store' });
+            if (!response.ok) {
+                alert("저장된 설정을 불러오지 못해 시작하지 않았습니다.\n" + await failReason(response, "잠시 후 다시 시도해 주세요."));
+                return false;
+            }
+            const cfg = (await response.json()).config;
+            return confirm("실제 돈으로 매매합니다. 시작할까요?\n\n"
+                + `종목: ${getTickerName(cfg.real_ticker, cfg.real_market)}\n`
+                + `투자 비중: ${cfg.real_k_percent}%\n`
+                + `손절: -${cfg.real_x_percent}%\n`
+                + `일 손실한도: -${cfg.real_max_daily_loss_limit}%\n\n`
+                + "마지막으로 저장한 설정입니다. 화면에서 고치고 저장하지 않은 값은 적용되지 않습니다.");
+        }
+
+        function confirmRealStop() {
+            return confirm("실거래 봇을 정지할까요?\n\n"
+                + "- 보유 주식은 자동으로 팔리지 않습니다.\n"
+                + "- 정지하면 손절도 작동하지 않습니다.\n"
+                + "- 이미 낸 미체결 주문은 취소되지 않아 체결될 수 있습니다.\n\n"
+                + "정지한 뒤 토스 앱에서 보유 주식과 미체결 주문을 확인해 주세요.");
+        }
+
         // 5. 봇 시작/정지 제어
         async function toggleBot(mode) {
             const mappedMode = mode === "VIRTUAL" ? activeVirtualTab : mode;
             const isRunning = mappedMode === "REAL" ? r_is_running : v_is_running;
             const action = isRunning ? "stop" : "start";
             try {
+                if (mappedMode === "REAL" && !(isRunning ? confirmRealStop() : await confirmRealStart())) return;
                 const response = await fetch('/vwap/api/control', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ action, mode: mappedMode })
                 });
                 
-                if (response.ok) {
-                    fetchStatus();
-                } else {
-                    alert(`${mappedMode} 봇 제어 명령 실패`);
+                const result = await response.json().catch(() => ({}));
+                if (!response.ok || result.status !== "success") {
+                    alert(`${mappedMode} 봇을 ${isRunning ? "정지" : "시작"}하지 못했습니다.\n`
+                        + (result.message || "잠시 후 다시 시도해 주세요."));
                 }
+                fetchStatus();
             } catch (err) {
                 alert("명령 전송 네트워크 에러: " + err);
             }

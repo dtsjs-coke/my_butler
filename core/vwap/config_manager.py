@@ -7,6 +7,7 @@ import threading
 from datetime import datetime
 from dotenv import load_dotenv
 from core.vwap.crypto import VwapCrypto
+from core.vwap.config_guard import LOAD_ERROR_KEY
 
 _auth_logger = logging.getLogger("butler_auth")
 
@@ -319,6 +320,8 @@ class VwapConfigManager:
                             config[key] = decrypted
             except Exception as e:
                 print(f"[ConfigManager] Failed to load json config: {e}")
+                # (ADR-0018) 기본값을 '사용자가 저장한 설정'으로 오인해 매매하거나 덮어쓰지 않도록 표시
+                config[LOAD_ERROR_KEY] = type(e).__name__
 
         cls._check_admin_password_set(config)
         return config
@@ -338,13 +341,15 @@ class VwapConfigManager:
                                  ".env VWAP_ADMIN_PASSWORD 설정 후 재시작")
 
     @classmethod
-    def save_config(cls, config_data: dict, preserve_run_state: bool = False):
+    def save_config(cls, config_data: dict, preserve_run_state: bool = False, raise_on_error: bool = False):
         """설정을 암호화하여 vwap_config.json 파일에 저장합니다.
 
         preserve_run_state=True (ADR-0016): 대시보드 '설정 저장'처럼 실행 상태와 무관한 저장에서 사용.
         저장 직전에(쓰기 락 안에서) 파일에 있는 가동 플래그·자동정지 기록을 그대로 다시 씁니다.
-        읽어 둔 지 오래된 설정 사본이, 그 사이 봇 스레드가 기록한 자동정지(is_running=False)를 덮어쓰지 않게 하기 위함입니다."""
+        읽어 둔 지 오래된 설정 사본이, 그 사이 봇 스레드가 기록한 자동정지(is_running=False)를 덮어쓰지 않게 하기 위함입니다.
+        raise_on_error=True: 쓰기 실패를 예외로 알립니다(기본은 기존처럼 출력만 함)."""
         save_data = config_data.copy()
+        save_data.pop(LOAD_ERROR_KEY, None)
 
         # 민감 데이터 암호화
         for key in SENSITIVE_KEYS:
@@ -380,6 +385,14 @@ class VwapConfigManager:
                 _write_json_atomic(CONFIG_PATH, save_data)
         except Exception as e:
             print(f"[ConfigManager] Failed to save config: {e}")
+            if raise_on_error:
+                raise
+
+    @staticmethod
+    def write_lock():
+        """(ADR-0018) '읽고 → 바꾸고 → 저장'을 한 덩어리로 묶을 때 쓰는 락. 다른 저장이 사이에 끼어들어 서로 덮어쓰지 않게 합니다.
+        안에서 load_config/save_config 를 불러도 됩니다(RLock). 느린 작업(비밀번호 해시 등)은 밖에서 하세요."""
+        return _config_write_lock
 
     @staticmethod
     def _read_config_file():

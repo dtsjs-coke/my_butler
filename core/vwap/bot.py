@@ -12,6 +12,7 @@ from core.vwap.strategy import VwapStrategy
 from core.vwap.session import SessionSpec
 from core.vwap import events as vwap_events
 from core.vwap import bars_store
+from core.vwap import config_guard
 from core.vwap.trade_metrics import enrich_record
 from utils.log_setup import make_rotating_file_handler, LOG_FORMAT, LOG_DATEFMT
 
@@ -56,6 +57,8 @@ UNTRUSTED_EPISODE_ALERT_MIN_SEC = 600
 UNTRUSTED_CRITICAL_REPEAT_SEC = 1800
 # (ADR-0017) 루프 스레드가 루프 밖 예외로 죽었을 때의 자동정지 사유 코드
 THREAD_CRASH_REASON = "THREAD_CRASH"
+# (ADR-0018) 설정 값이 허용 범위를 벗어난 채로 계속되면 이 간격(초)마다 CRITICAL 재알림
+CONFIG_INVALID_REPEAT_SEC = 1800
 
 
 def _monotonic() -> float:
@@ -193,6 +196,9 @@ class VWAPBot:
         self._error_last = {}          # ERROR 이벤트 키별 마지막 기록 시각 (반복 억제)
         self._notify_enabled = (self.mode == "REAL")  # 설정 real/virtual_discord_notify 로 매 주기 갱신
         self._stop_note = ""            # 정지 사유 (패닉 자동정지 등) — 정지 상태 reason_text 에 표시
+        self._last_good_config = None   # (ADR-0018) 이번 가동에서 마지막으로 정상이던 설정 전체
+        self._config_problem = ""       # (ADR-0018) 지금 설정의 문제 문구 (정상이면 빈 문자열)
+        self._config_alert_at = 0.0     # (ADR-0018) 마지막 설정 오류 알림 시각(_monotonic)
         self._crash_stop_text = ""      # (ADR-0017) 스레드 사망 자동정지 문구 — START API 의 늦은 저장이 기록을 덮어썼는지 확인용
 
         # 브로커 캐시
@@ -269,6 +275,8 @@ class VWAPBot:
             self._reset_untrusted_alert_state()
             self._stop_note = ""
             self._crash_stop_text = ""
+            self._last_good_config = None
+            self._config_problem = ""
             # (관측성) 첫 주기 이벤트보다 먼저 남도록 스레드 시작 전에 기록 (예외는 _emit 내부에서 처리)
             self._refresh_notify_flag()
             self._emit("BOT_START", "info", "", f"{self.mode} 봇 가동 시작", {"generation": self._generation})
@@ -345,12 +353,18 @@ class VWAPBot:
 
     def _restore_overwritten_crash_record_locked(self, config: dict, mode_prefix: str) -> None:
         """self._lock 을 잡은 정지 상태에서만 호출합니다(get_status).
-        START API 는 start() 가 끝난 뒤 '가동 중 + 기록 없음'을 저장하므로, 스레드가 시작하자마자 죽으면 그 저장이
-        방금 남긴 자동정지 기록을 덮어쓸 수 있습니다. 그 흔적이 보이면 한 번만 다시 기록합니다(재시작 시 재개 방지)."""
+        스레드가 죽었는데 파일이 '가동 중 + 기록 없음'이면(자동정지 저장 실패, 늦은 다른 저장이 덮어씀) 한 번만 다시 기록합니다
+        (재시작 시 재개 방지). START API 는 ADR-0018 부터 '가동 중'을 start() 보다 먼저 저장하므로 평소에는 쓰이지 않는 보조 장치입니다."""
         if (self._crash_stop_text and config.get(f"{mode_prefix}_is_running")
                 and not config.get(f"{mode_prefix}_auto_stop")):
             text, self._crash_stop_text = self._crash_stop_text, ""
             self._persist_auto_stop(THREAD_CRASH_REASON, text)
+
+    def forget_crash_record(self) -> None:
+        """(ADR-0018) START API 가 '가동 중'을 저장하기 직전에 호출합니다. 저장과 start() 사이에 들어온 상태 조회가
+        위 복원 장치로 지난번 사망 기록을 되살려, 가동 중인 봇이 파일에는 정지로 남는 일을 막습니다."""
+        with self._lock:
+            self._crash_stop_text = ""
 
     def _emit_thread_dead(self, detail: str, data: dict) -> None:
         """자동정지 이벤트(BOT_STOP, 사유 THREAD_CRASH). 락 밖에서 호출합니다. REAL 은 Discord 알림 대상."""
@@ -1390,16 +1404,52 @@ class VWAPBot:
                     pass
         self.last_hook_durations_ms = durations
 
+    def _guard_config(self, config: dict, mode: str) -> tuple:
+        """(ADR-0018) 이번 주기에 쓸 설정을 고릅니다. Returns: (설정 또는 None, 문제 문구 — 정상이면 "")
+          - 정상: 그대로 쓰고 '마지막 정상 설정'으로 기억
+          - 틀린 값이 있음: 마지막 정상 설정 전체를 계속 씀(가동 후 정상이던 적이 없으면 틀린 항목만 안전한 기본값).
+            호출부가 신규 매수를 막으므로, 이 설정은 보유 주식의 손절·매도·손실한도에만 쓰입니다.
+          - 종목조차 알 수 없음: None → 호출부가 이번 주기를 보류"""
+        problems = config_guard.find_problems(config, mode)
+        if not problems:
+            if self._config_problem:
+                self.logger.info(f"✅ [{self.mode} 봇] 설정 값이 정상으로 돌아와 새 설정으로 매매를 이어갑니다.")
+                self._config_problem = ""
+            self._last_good_config = config
+            self._refresh_notify_flag(config)
+            return config, ""
+
+        problem = " / ".join(problems)
+        usable = self._last_good_config or config_guard.fallback_config(config, mode)
+        self._refresh_notify_flag(usable or config)
+        now = _monotonic()
+        if problem != self._config_problem or now - self._config_alert_at >= CONFIG_INVALID_REPEAT_SEC:
+            self._config_problem = problem
+            self._config_alert_at = now
+            if usable is None:
+                action = ("매매할 종목을 알 수 없어 모든 판단을 멈췄습니다. 손절도 되지 않으니 "
+                          "보유 주식이 있으면 토스 앱에서 직접 확인하세요")
+            else:
+                action = (f"새로 사지 않습니다. 보유 주식은 {'마지막 정상 설정' if self._last_good_config else '안전 기본값'}"
+                          f"(손절 {usable[mode.lower() + '_x_percent']}%)으로 손절·매도를 계속합니다")
+            self.logger.critical(f"🚨 [{self.mode} 봇] 설정 값 오류 — {action}: {problem}")
+            self._emit("CRITICAL", "critical", "CONFIG_INVALID", f"{self.mode} 설정 값 오류 — {action}. 원인: {problem}",
+                       {"problems": problems, "using": "none" if usable is None else
+                        ("last_good" if self._last_good_config else "fallback")})
+        return usable, problem
+
     def _loop_step_body(self):
         """한 주기의 전략 계산 및 주문 정정 작업을 수행합니다."""
-        # 1. 설정 실시간 로드
-        config = self._load_config()
-
         mode = self.mode
         if mode == "VIRTUAL":
             mode = "VIRTUAL_1"
         mode_prefix = mode.lower()
-        self._refresh_notify_flag(config)
+
+        # 1. 설정 실시간 로드 + (ADR-0018) 범위 검사
+        config, config_problem = self._guard_config(self._load_config(), mode)
+        if config is None:
+            self._set_reason("CONFIG_INVALID", f"설정 값 오류로 매매 판단 전체 보류(손절 포함): {config_problem}", "WAIT")
+            return
         
         ticker = config[f"{mode_prefix}_ticker"]
         market = config[f"{mode_prefix}_market"]
@@ -1699,6 +1749,16 @@ class VWAPBot:
         elif is_waiting_for_start:
             self.logger.info(f"⏳ 거래 시작 대기 중이지만 보유 포지션({qty}주) 관리는 계속합니다 (시그널 {signal} 그대로 처리, 신규 매수만 보류).")
 
+        # 7-2. (ADR-0018) 설정 값이 틀린 동안에는 신규 매수만 막습니다. 무보유면 WAIT(9-4 가 남은 미체결을 정리),
+        # 보유 중이면 손절·매도·유지를 마지막 정상 설정으로 평소대로 처리합니다.
+        if config_problem:
+            if qty <= 0 or signal == "BUY":
+                signal = "WAIT"
+                self._set_reason("CONFIG_INVALID", f"설정 값 오류로 신규 매수 중단: {config_problem}", "WAIT")
+            else:
+                self._set_reason(self._cycle.get("reason_code") or "",
+                                 f"{self._cycle.get('reason_text') or ''} · ⚠️ 설정 값 오류로 신규 매수 중단: {config_problem}")
+
         # (ADR-0008, 관측 전용) 대시보드/상태 API 에 현재 VWAP 세션 기준을 노출. 매매 판단에는 쓰지 않음.
         session_label = f"{session.describe()} {session.describe_bounds(now)}"
         self._cycle["values"].update({"session_label": session_label, "vwap_full_session": vwap_full_session})
@@ -1762,11 +1822,14 @@ class VWAPBot:
 
         # 9-2-0. (ADR-0009) 거래 시작 대기 중 보유 포지션을 매도(SELL)하는 주기에는, 남아 있는 매수 미체결(부분 체결 잔량 등)이
         # 체결되면 대기 중 '신규 진입'이 되므로 먼저 취소합니다. (HOLD/WAIT 는 9-4, STOP_LOSS 는 청산 경로가 이미 전부 취소)
-        if is_waiting_for_start and signal == "SELL":
+        # (ADR-0018) 설정 값 오류로 신규 매수를 막는 동안에도 같습니다.
+        if (is_waiting_for_start or config_problem) and signal == "SELL":
+            why_code, why = (("CONFIG_INVALID", "설정 값 오류로") if config_problem
+                             else ("WAIT_START_TIME", "거래 시작 대기 중"))
             for order in [o for o in open_orders if o["side"] == "BUY"]:
                 ok = self._cancel_order(broker, order["order_id"])
-                self._emit("ORDER_CANCELED", "info" if ok else "warn", "WAIT_START_TIME",
-                           f"거래 시작 대기 중 잔여 매수 주문 취소{'' if ok else ' 요청 실패'}: "
+                self._emit("ORDER_CANCELED", "info" if ok else "warn", why_code,
+                           f"{why} 잔여 매수 주문 취소{'' if ok else ' 요청 실패'}: "
                            f"{float(order.get('price') or 0):.2f} x {float(order.get('qty') or 0):g}주",
                            self._reason_data(order_id=order.get("order_id"), side="BUY",
                                              price=order.get("price"), qty=order.get("qty"), cancel_ok=bool(ok)))

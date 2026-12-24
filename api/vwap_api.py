@@ -1,16 +1,21 @@
 import os
 import time
 import logging
+import threading
 from flask import Blueprint, request, jsonify, render_template, make_response, redirect
 from functools import wraps
-from core.vwap.config_manager import VwapConfigManager
+from core.vwap.config_manager import VwapConfigManager, run_state_keys
 from core.vwap.bot import VWAPBot, PROJECT_ROOT
 from core.vwap.crypto import VwapCrypto
 from core.vwap.broker import TossBroker
 from core.vwap import events as vwap_events
 from core.vwap import replay as vwap_replay
+from core.vwap import config_guard
+from core.vwap import login_sessions
+from core.vwap.trade_metrics import count_exits, win_rate_pct
 from api import auth as butler_auth
 from api import login_throttle as login_throttle_mod
+from api import reauth as butler_reauth
 
 logger = logging.getLogger("vwap_bot")
 
@@ -69,6 +74,7 @@ def restore_active_bots():
                     logger.warning(f"⛔ [서버 초기화] {mode} 봇은 자동정지 기록이 있어 자동 복구하지 않습니다: "
                                    f"{VWAPBot.auto_stop_note(auto_stop) or auto_stop!r}")
                 else:
+                    # (ADR-0018) 설정 값이 틀려 있어도 켠다: 봇이 신규 매수는 막고 보유 주식의 손절은 계속 지킨다
                     logger.info(f"🔄 [서버 초기화] {mode} 봇 자동 복구를 시작합니다...")
                     bot.start()
             if auto_stop:
@@ -89,6 +95,9 @@ except Exception as _e:
 
 # (ADR-0011 D9) 로그인 시도 제한 상태(프로세스 메모리, 재시작 시 초기화). 테스트는 이 객체를 고정 시계 인스턴스로 바꿔 끼운다.
 login_throttle = login_throttle_mod.LoginThrottle()
+
+# (ADR-0018) START/STOP 요청을 한 번에 하나씩 처리한다(저장과 스레드 시작·정지 사이에 다른 요청이 끼어들지 않게).
+_control_lock = threading.Lock()
 
 
 def admin_required(f):
@@ -138,6 +147,8 @@ def vwap_login():
     data = request.get_json(silent=True)
     password = data.get('password', '') if isinstance(data, dict) else ''
 
+    # (ADR-0018) 비밀번호를 검사하기 전에 읽는다: 검사하는 사이 비밀번호가 바뀌면 이 로그인은 무효가 된다
+    epoch = login_sessions.current_epoch()
     ok = False
     try:
         config = VwapConfigManager.load_config()
@@ -157,7 +168,7 @@ def vwap_login():
         login_throttle.report(key, ticket, ok)
 
     if ok:
-        token = VwapCrypto.generate_session_token("admin")
+        token = VwapCrypto.generate_session_token("admin", epoch=epoch)
         
         # (ADR-0011) 토큰은 HttpOnly 쿠키로만 전달한다(본문에 싣지 않음 — 스크립트가 읽을 수 없게).
         response = make_response(jsonify({"status": "success"}))
@@ -169,7 +180,10 @@ def vwap_login():
 
 @vwap_bp.route('/logout', methods=['POST'])
 def vwap_logout():
-    """로그아웃 처리하고 세션 쿠키를 만료시킵니다."""
+    """로그아웃: 이 로그인을 서버에서 무효로 만들고(ADR-0018, 복사된 쿠키 포함) 세션 쿠키를 만료시킵니다."""
+    tokens = [request.cookies.get('vwap_session', ''), request.headers.get('Authorization', '').removeprefix('Bearer ')]
+    if not all([VwapCrypto.revoke_session_token(t) for t in tokens]):
+        logger.error("[로그아웃] 무효 상태를 저장하지 못했습니다 — 서버를 재시작하면 이 로그인이 만료 전까지 다시 유효할 수 있습니다.")
     response = make_response(jsonify({"status": "success"}))
     butler_auth.clear_session_cookie(response)
     return response
@@ -189,6 +203,7 @@ def api_get_status():
     v_total_stock_sum = 0.0
     v_total_trades_sum = 0
     v_total_win_trades_sum = 0
+    v_total_closed_sum = 0
     
     for v_mode in ["VIRTUAL_1", "VIRTUAL_2", "VIRTUAL_3"]:
         v_idx = v_mode.lower()  # "virtual_1", "virtual_2", "virtual_3"
@@ -213,8 +228,7 @@ def api_get_status():
             v_unrealized_pnl = (v_status["current_price"] - float(v_holding_info["entry_price"])) * float(v_holding_info["qty"])
             
         v_total_trades = len(v_trades)
-        v_win_trades = [t for t in v_trades if t.get("pnl", 0.0) > 0]
-        v_win_rate = (len(v_win_trades) / v_total_trades * 100.0) if v_total_trades > 0 else 0.0
+        v_wins, v_closed = count_exits(v_trades)  # 승률 분모 = 청산 건수 (매수 기록 제외)
         
         metrics_v_all[v_idx] = {
             "initial_balance": round(v_initial, 2),
@@ -223,7 +237,8 @@ def api_get_status():
             "stock_value": round(v_stock_val, 2),
             "unrealized_pnl": round(v_unrealized_pnl, 2),
             "roi": round(v_roi, 2),
-            "win_rate": round(v_win_rate, 2),
+            "win_rate": round(win_rate_pct(v_wins, v_closed), 2),
+            "closed_trades": v_closed,
             "total_trades": v_total_trades,
             "recent_trades": v_trades[-30:]
         }
@@ -233,18 +248,19 @@ def api_get_status():
         v_total_cash_sum += v_cash
         v_total_stock_sum += v_stock_val
         v_total_trades_sum += v_total_trades
-        v_total_win_trades_sum += len(v_win_trades)
+        v_total_win_trades_sum += v_wins
+        v_total_closed_sum += v_closed
 
     # 종합 가상 잔고 메트릭스
     v_total_roi = ((v_total_asset_sum - v_total_initial) / v_total_initial) * 100.0 if v_total_initial > 0 else 0.0
-    v_total_win_rate = (v_total_win_trades_sum / v_total_trades_sum * 100.0) if v_total_trades_sum > 0 else 0.0
     metrics_v_summary = {
         "initial_balance": round(v_total_initial, 2),
         "total_asset": round(v_total_asset_sum, 2),
         "cash": round(v_total_cash_sum, 2),
         "stock_value": round(v_total_stock_sum, 2),
         "roi": round(v_total_roi, 2),
-        "win_rate": round(v_total_win_rate, 2),
+        "win_rate": round(win_rate_pct(v_total_win_trades_sum, v_total_closed_sum), 2),
+        "closed_trades": v_total_closed_sum,
         "total_trades": v_total_trades_sum
     }
 
@@ -395,8 +411,7 @@ def api_get_status():
     r_bot_roi = (r_bot_pnl / r_initial) * 100.0 if r_initial > 0 else 0.0
 
     r_total_trades = len(r_trades)
-    r_win_trades = [t for t in r_trades if t.get("pnl", 0.0) > 0]
-    r_win_rate = (len(r_win_trades) / r_total_trades * 100.0) if r_total_trades > 0 else 0.0
+    r_wins, r_closed = count_exits(r_trades)
     
     metrics_real = {
         "initial_balance": round(r_initial, 2),
@@ -405,7 +420,8 @@ def api_get_status():
         "stock_value": round(r_stock_val, 2),
         "unrealized_pnl": round(r_unrealized_pnl, 2),
         "roi": round(r_roi, 2),
-        "win_rate": round(r_win_rate, 2),
+        "win_rate": round(win_rate_pct(r_wins, r_closed), 2),
+        "closed_trades": r_closed,
         "total_trades": r_total_trades,
         "recent_trades": r_trades[-30:],
         "api_active": api_active and not (real_bot.real_broker and real_bot.real_broker.mock_mode),
@@ -469,13 +485,47 @@ def _cast_config_value(key, val):
         if not f.is_integer() or not lo <= f <= hi:
             raise ValueError(f"{key} 는 {lo}~{hi} 사이 정수여야 합니다.")
         return int(f)
-    if any(suffix in key for suffix in ["n_percent", "m_percent", "x_percent", "k_percent", "initial_balance", "max_daily_loss_limit", "adx_threshold", "rsi_threshold", "vwap_band_sigma"]):
-        return float(val)
-    if any(suffix in key for suffix in ["adx_period", "rsi_period"]):
-        return int(val)
+    if config_guard.is_guarded(key):   # (ADR-0018) 매매 설정: 봇과 같은 기준으로 범위·형식 검사
+        return config_guard.check_value(key, val)
     if any(suffix in key for suffix in ["use_adx_filter", "use_rsi_filter", "use_vwap_band", "discord_notify"]):
         return _to_bool(val)
-    return str(val)
+    return "" if val is None else str(val)
+
+
+def _mask_secret(value) -> str:
+    return value[:4] + "*" * (len(value) - 4) if len(value) > 4 else "****"
+
+
+def _is_new_secret(value, current) -> bool:
+    """사용자가 새로 입력한 비밀값인지. 비어 있거나, 화면에 보여 준 가린 값 그대로거나, 지금 값과 같으면 False."""
+    if not value or value == current:
+        return False
+    return not ("****" in value or value.count("*") >= 4 or (current and value == _mask_secret(current)))
+
+
+def _invalid(message: str):
+    return jsonify({"status": "failed", "reason": "invalid_value", "message": message}), 400
+
+
+def _check_current_password(password):
+    """(ADR-0018) 비밀번호·토스 키를 바꾸기 전의 본인 확인. 통과하면 None, 아니면 오류 응답.
+    로그인과 시도 횟수를 함께 센다(api/reauth). 401 이 아니라 403: 로그인은 유효하므로 화면이 로그인으로 튕기면 안 된다."""
+    if not isinstance(password, str) or not password:
+        return jsonify({"status": "failed", "reason": "current_password_required",
+                        "message": "비밀번호나 토스 키·계좌를 바꾸려면 현재 비밀번호를 입력해 주세요."}), 403
+    outcome, retry_after = butler_reauth.verify_admin_password(password)
+    if outcome == "throttled":
+        resp = jsonify({"status": "failed", "reason": "too_many_attempts", "retry_after": retry_after,
+                        "message": f"비밀번호를 여러 번 틀려 잠시 막혔습니다. {retry_after}초 뒤에 다시 시도해 주세요."})
+        resp.headers["Retry-After"] = str(retry_after)
+        return resp, 429
+    if outcome != "ok":
+        return jsonify({"status": "failed", "reason": "invalid_password",
+                        "message": "현재 비밀번호가 맞지 않습니다. 아무것도 저장하지 않았습니다."}), 403
+    return None
+
+
+NEW_PASSWORD_MIN_LEN = 10
 
 
 @vwap_bp.route('/api/config', methods=['GET', 'POST'])
@@ -487,12 +537,11 @@ def api_config():
         
         # 민감 정보 마스킹하여 보안 강화
         masked_config = config.copy()
+        masked_config.pop(config_guard.LOAD_ERROR_KEY, None)
         if masked_config.get("toss_client_secret"):
-            secret = masked_config["toss_client_secret"]
-            masked_config["toss_client_secret"] = secret[:4] + "*" * (len(secret) - 4) if len(secret) > 4 else "****"
+            masked_config["toss_client_secret"] = _mask_secret(masked_config["toss_client_secret"])
         if masked_config.get("toss_account_seq"):
-            seq = masked_config["toss_account_seq"]
-            masked_config["toss_account_seq"] = seq[:4] + "*" * (len(seq) - 4) if len(seq) > 4 else "****"
+            masked_config["toss_account_seq"] = _mask_secret(masked_config["toss_account_seq"])
             
         # 비밀번호 해시는 외부로 절대 노출 금지
         masked_config.pop("admin_password_hash", None)
@@ -500,10 +549,8 @@ def api_config():
 
     # POST (설정 업데이트)
     new_data = request.get_json() or {}
-    current_config = VwapConfigManager.load_config()
-    
-    # 덮어쓸 설정 생성
-    updated_config = current_config.copy()
+    if not isinstance(new_data, dict):
+        return _invalid("설정 저장 요청의 형식이 올바르지 않습니다.")
     
     # 가상 및 실제 설정을 모두 처리할 수 있도록 리스트 정의
     allowed_keys = [
@@ -558,33 +605,119 @@ def api_config():
         "shadow_price_tolerance_pct", "replay_timeout_sec"
     ]
     
-    try:
-        for key in allowed_keys:
-            if key in new_data:
-                updated_config[key] = _cast_config_value(key, new_data[key])
-    except (TypeError, ValueError) as e:
-        logger.warning(f"설정 저장 입력 오류: {e}")
-        return jsonify({"status": "failed", "reason": "invalid_value", "message": str(e)}), 400
+    # 1) 형식·범위 검사 — 한 항목이라도 틀리면 아무것도 저장하지 않고, 틀린 항목을 모두 알려 준다
+    changes, errors = {}, []
+    for key in allowed_keys:
+        if key in new_data:
+            try:
+                changes[key] = _cast_config_value(key, new_data[key])
+            except config_guard.ConfigValueError as e:
+                errors.append(str(e))
+            except (TypeError, ValueError, OverflowError) as e:  # 섀도우·리플레이 항목: 파이썬 오류 문구면 항목 이름을 붙인다
+                errors.append(str(e) if key in str(e) else f"{key}: 숫자로 입력해 주세요.")
+    if errors:
+        logger.warning(f"설정 저장 입력 오류: {' / '.join(errors)}")
+        return _invalid("\n".join(errors))
+
+    current_config = VwapConfigManager.load_config()
+    if current_config.get(config_guard.LOAD_ERROR_KEY):
+        # 읽지 못한 파일을 기본값으로 덮어쓰면 토스 키·비밀번호까지 사라진다
+        return jsonify({"status": "failed", "reason": "config_unreadable",
+                        "message": "설정 파일이 손상돼 읽을 수 없어 저장하지 않았습니다. 파일을 먼저 복구해 주세요."}), 500
 
     # 민감 정보 필드는 마스킹이 아닌 새로 입력된 평문인 경우에만 덮어씀
     for key in ["toss_client_secret", "toss_account_seq"]:
-        val = new_data.get(key, "")
-        if val and not ("****" in val or val.count("*") >= 4):
-            updated_config[key] = val
+        val = new_data.get(key) or ""
+        if not isinstance(val, str):
+            return _invalid("토스 키·계좌 값은 글자로 입력해 주세요.")
+        if _is_new_secret(val, current_config.get(key)):
+            changes[key] = val
 
-    # Admin 패스워드 직접 변경 요청 처리
-    # (ADR-0011 D10) 새 형식(scrypt/pbkdf2 + salt)으로 저장
-    new_pw = new_data.get("new_admin_password", "")
+    # 2) (ADR-0018) 비밀번호·토스 키를 실제로 바꾸는 요청만 현재 비밀번호 확인
+    new_pw = new_data.get("new_admin_password") or ""
+    current_pw = new_data.get("current_password")
     if new_pw:
-        new_hash = VwapCrypto.hash_password(new_pw) if isinstance(new_pw, str) else ""
-        if not new_hash:
-            return jsonify({"status": "failed", "reason": "invalid_value",
-                            "message": "새 비밀번호 형식이 올바르지 않습니다(문자열, 1024자 이하)."}), 400
-        updated_config["admin_password_hash"] = new_hash
+        if not isinstance(new_pw, str) or not new_pw.strip() or len(new_pw) > VwapCrypto.PW_MAX_LEN:
+            return _invalid("새 비밀번호 형식이 올바르지 않습니다(문자열, 1024자 이하).")
+        if len(new_pw) < NEW_PASSWORD_MIN_LEN:
+            return _invalid(f"새 비밀번호는 {NEW_PASSWORD_MIN_LEN}자 이상이어야 합니다.")
+        if new_pw == current_pw:
+            return _invalid("새 비밀번호가 현재 비밀번호와 같습니다. 다른 비밀번호를 입력해 주세요.")
+    toss_changed = any(key in changes and changes[key] != (current_config.get(key) or "")
+                       for key in ("toss_client_id", "toss_client_secret", "toss_account_seq"))
+    if new_pw or toss_changed:
+        denied = _check_current_password(current_pw)
+        if denied:
+            return denied
 
-    # 영구 저장 (ADR-0016: 실행 상태 키는 파일의 최신 값을 유지 — 저장 도중 봇이 자동정지해도 덮어쓰지 않음)
-    VwapConfigManager.save_config(updated_config, preserve_run_state=True)
-    return jsonify({"status": "success", "message": "설정이 성공적으로 저장되었습니다."})
+    # (ADR-0011 D10) 새 형식(scrypt/pbkdf2 + salt)으로 저장. 느리므로 저장 락 밖에서 계산한다
+    if new_pw:
+        changes["admin_password_hash"] = VwapCrypto.hash_password(new_pw)
+
+    # 3) 영구 저장 — 최신 파일을 다시 읽어 '이번에 바꾼 항목만' 덮는다(동시에 들어온 다른 저장, 특히 비밀번호 변경을 되돌리지 않게).
+    # (ADR-0016: 실행 상태 키는 파일의 최신 값을 유지 — 저장 도중 봇이 자동정지해도 덮어쓰지 않음)
+    def commit():
+        with VwapConfigManager.write_lock():
+            latest = VwapConfigManager.load_config()
+            if latest.get(config_guard.LOAD_ERROR_KEY):
+                return False
+            if (new_pw or toss_changed) and latest.get("admin_password_hash") != current_config.get("admin_password_hash"):
+                return False  # 본인 확인을 하는 사이 비밀번호가 바뀌었다 -> 방금 한 확인은 더 이상 근거가 아니다
+            latest.update(changes)
+            try:
+                VwapConfigManager.save_config(latest, preserve_run_state=True, raise_on_error=True)
+                return True
+            except Exception:
+                return False
+
+    # 비밀번호가 바뀌면 다른 모든 로그인을 무효로 한다(ADR-0018)
+    if not (login_sessions.revoke_all(commit) if new_pw else commit()):
+        return jsonify({"status": "failed", "reason": "save_failed",
+                        "message": "설정을 저장하지 못했습니다. 다시 시도하고, 계속되면 저장 공간과 로그를 확인해 주세요."}), 500
+    response = jsonify({"status": "success", "message": "설정이 성공적으로 저장되었습니다."})
+    if new_pw:
+        logger.warning("[로그인] admin 비밀번호가 변경되어 다른 모든 로그인을 해제했습니다.")
+        butler_auth.set_session_cookie(response, VwapCrypto.generate_session_token("admin"))
+    return response
+
+
+def _start_bot(bot, mode: str):
+    """START 처리 (_control_lock 안에서 호출).
+    (ADR-0018) '가동 중' 저장을 스레드 시작보다 먼저 끝낸다. 시작하자마자 스레드가 죽어 자동정지 기록을 남기면 그 기록이
+    마지막 저장이 되므로 덮이지 않는다. 시작하지 못하면 저장을 원래 값으로 되돌린다."""
+    # 이미 가동 중이면 파일을 건드리지 않는다: 패닉 청산 중인 봇이 방금 남긴 자동정지 기록을 지우면 안 된다(ADR-0017)
+    if bot.running:
+        return jsonify({"status": "failed", "message": f"{mode} 봇이 이미 실행 중입니다."})
+
+    config = VwapConfigManager.load_config()
+    problems = config_guard.find_problems(config, mode)
+    if problems:
+        logger.warning(f"[{mode}] 설정 값 오류로 시작 거부: {' / '.join(problems)}")
+        return jsonify({"status": "failed", "reason": "invalid_config",
+                        "message": "설정 값이 잘못돼 봇을 시작하지 않았습니다.\n" + "\n".join(problems)}), 400
+
+    bot.forget_crash_record()
+    if not VwapConfigManager.set_run_state(mode, True, auto_stop=None):
+        return jsonify({"status": "failed", "reason": "save_failed",
+                        "message": "가동 상태를 파일에 저장하지 못해 봇을 시작하지 않았습니다. 저장 공간과 로그를 확인해 주세요."}), 500
+
+    error = None
+    try:
+        success = bot.start()
+    except Exception as e:
+        success, error = False, e
+        logger.error(f"[{mode}] 봇 시작 실패: {e!r}")
+    if success:
+        return jsonify({"status": "success", "message": f"{mode} 트레이딩 봇이 작동하기 시작했습니다."})
+
+    run_key, stop_key = run_state_keys(mode)
+    if not VwapConfigManager.set_run_state(mode, bool(config.get(run_key)), auto_stop=config.get(stop_key)):
+        logger.error(f"[{mode}] 가동 상태 되돌리기 실패 — 서버 재시작 시 봇이 켜질 수 있습니다.")
+    if error is None:
+        return jsonify({"status": "failed", "message": f"{mode} 봇이 이미 실행 중입니다."})
+    bot.get_status()  # 스레드 없이 '가동 중'으로 남은 상태를 자동정지로 정리(ADR-0017 D3)
+    return jsonify({"status": "failed", "reason": "start_failed",
+                    "message": f"{mode} 봇을 시작하지 못했습니다. 잠시 후 다시 시도하고, 계속되면 로그를 확인해 주세요."}), 500
 
 
 @vwap_bp.route('/api/control', methods=['POST'])
@@ -607,16 +740,14 @@ def api_control():
     # (ADR-0016) 실행 상태는 이 봇의 두 키(<mode>_is_running, <mode>_auto_stop)만 원자적으로 저장합니다.
     # 사용자가 START/STOP 을 누르면 이전 자동정지 기록은 지웁니다(사유를 확인하고 직접 조작한 것으로 봄).
     if action == 'start':
-        success = target_bot.start()
-        if success and not VwapConfigManager.set_run_state(mode, True, auto_stop=None):
-            logger.error(f"[{mode}] 가동 상태 저장 실패 — 서버 재시작 시 자동 복구되지 않을 수 있습니다.")
-        msg = f"{mode} 트레이딩 봇이 작동하기 시작했습니다." if success else f"{mode} 봇이 이미 실행 중입니다."
-        return jsonify({"status": "success" if success else "failed", "message": msg})
+        with _control_lock:
+            return _start_bot(target_bot, mode)
 
     elif action == 'stop':
-        success = target_bot.stop()
-        if success and not VwapConfigManager.set_run_state(mode, False, auto_stop=None):
-            logger.error(f"[{mode}] 정지 상태 저장 실패 — 서버 재시작 시 봇이 다시 켜질 수 있습니다.")
+        with _control_lock:
+            success = target_bot.stop()
+            if success and not VwapConfigManager.set_run_state(mode, False, auto_stop=None):
+                logger.error(f"[{mode}] 정지 상태 저장 실패 — 서버 재시작 시 봇이 다시 켜질 수 있습니다.")
         msg = f"{mode} 트레이딩 봇이 중지되었습니다." if success else f"{mode} 봇이 실행 중이 아닙니다."
         return jsonify({"status": "success" if success else "failed", "message": msg})
         

@@ -522,7 +522,7 @@ def test_bot_integration():
     # 7-1. 자정 넘김: 같은 봇 인스턴스로 23:50 → 00:10 → 기준자산 유지
     h.reset_data_dir()
     fake = RecordingFake("test_id", "test_secret", "1")
-    cfg = make_config("virtual_1", max_daily_loss_limit=50.0)
+    cfg = make_config("virtual_1", max_daily_loss_limit=20.0)
     with Patched(cfg, fake):
         bot = VWAPBot("VIRTUAL_1"); bot.running = True
         for t in (D(2026, 10, 5, 23, 50), D(2026, 10, 6, 0, 10)):

@@ -8,7 +8,7 @@
   - `core/vwap/bot.py`: `THREAD_CRASH_REASON`, `_run_loop` 바깥 `try`, `_on_thread_crash`, `_mark_thread_dead_locked`, `_emit_thread_dead`, `_restore_overwritten_crash_record_locked`, `get_status`
   - `api/templates/vwap_dashboard.html`: 사유 코드 `THREAD_CRASH` 표시 한 줄
   - `scripts/test_vwap_thread_crash.py`: 신규
-- **관련 커밋**: (커밋 후 기입)
+- **관련 커밋**: `59444aa`
 
 ---
 
@@ -65,7 +65,7 @@
 
 ## 남은 위험 / 범위 밖
 - **정지한 동안 손절 보호가 없다.** 보유 주식과 토스에 접수된 미체결 주문은 그대로 남고, 미체결 주문은 체결될 수도 있다. 예전 좀비 상태도 같았지만 이제는 화면과 알림으로 알 수 있다. 사용자가 직접 확인해야 한다.
-- D4는 상태 조회가 있어야 작동한다. 덮어쓰기가 일어난 뒤 아무도 상태를 조회하지 않은 채 서버가 재시작되면 봇이 다시 켜질 수 있다. 근본 해결은 실행 상태 저장을 `start()`의 락 안으로 옮기고 `api_control`의 사후 저장을 없애는 것이다. `api/vwap_api.py`는 이번 수정 범위 밖이라 후속 과제로 남긴다.
+- D4는 상태 조회가 있어야 작동한다. 덮어쓰기가 일어난 뒤 아무도 상태를 조회하지 않은 채 서버가 재시작되면 봇이 다시 켜질 수 있다. 근본 해결은 실행 상태 저장을 `start()`의 락 안으로 옮기고 `api_control`의 사후 저장을 없애는 것이다. `api/vwap_api.py`는 이번 수정 범위 밖이라 후속 과제로 남긴다. → [ADR-0018](0018-vwap-config-guard-and-session-revocation.md) D2에서 저장을 `start()`보다 먼저 하도록 바꿔 해결했다. D4는 보조 장치로 남는다.
 - 스레드가 예외 없이 멈춰 있는 경우(예: 응답 없는 네트워크 호출)는 `is_alive()`가 True라 감지하지 못한다. 대시보드의 마지막 갱신 시각으로 확인한다.
 - 원인이 파일 손상이면 START해도 같은 사유로 다시 멈춘다. 파일을 자동으로 고치지는 않는다.
 - 이미 자동정지된 봇에 STOP을 누르면 `stop()`이 False를 돌려주므로 기록은 지워지지 않는다. ADR-0016의 "START 또는 STOP으로 지운다"와 달리 실제로는 START로만 지워진다. 안전한 쪽이라 바꾸지 않는다.

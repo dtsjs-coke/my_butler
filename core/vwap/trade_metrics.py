@@ -64,6 +64,19 @@ def holding_minutes_for_exit(prior_trades: list, ticker: str, exit_ts: str):
     return round(max((end - start).total_seconds(), 0.0) / 60.0, 1)
 
 
+EXIT_SIDES = ("SELL", "STOP_LOSS")   # 청산 기록의 side (패닉 청산도 STOP_LOSS 로 기록됨)
+
+
+def count_exits(trades: list) -> tuple:
+    """(이익으로 끝난 청산 수, 전체 청산 수). 승률의 분모는 청산뿐입니다 — 매수 기록에는 손익이 없습니다."""
+    exits = [t for t in trades or [] if str(t.get("side", "")).upper() in EXIT_SIDES]
+    return sum(1 for t in exits if float(t.get("pnl") or 0.0) > 0), len(exits)
+
+
+def win_rate_pct(wins: int, exits: int) -> float:
+    return wins / exits * 100.0 if exits > 0 else 0.0
+
+
 def enrich_record(record: dict, prior_trades: list, intended_price, meta: dict = None) -> dict:
     """거래 레코드에 관측성 필드를 추가합니다 (기존 필드는 건드리지 않음).
 

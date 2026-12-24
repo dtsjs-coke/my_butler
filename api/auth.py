@@ -3,6 +3,7 @@ Butler 대시보드/API 인증 경계 (ADR-0011).
 
 인증 수단은 두 가지다.
   1. admin 세션 쿠키(`vwap_session`) — 사람이 브라우저로 쓸 때. VWAP 로그인(/vwap/)에서 발급.
+     로그아웃하면 그 로그인이, 비밀번호를 바꾸면 모든 로그인이 서버에서 무효가 된다(ADR-0018, core/vwap/login_sessions.py).
   2. API 토큰(`X-Butler-Token` 헤더) — 기계(구독 앱, 터널 알림, 로컬 스크립트)가 쓸 때.
      값은 .env 의 BUTLER_API_TOKEN 하나뿐이며, 코드에 기본값을 두지 않는다(fail-closed).
      비어 있으면 어떤 토큰도 통과하지 못한다.

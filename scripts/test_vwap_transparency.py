@@ -46,6 +46,7 @@ logging.getLogger("vwap_bot").setLevel(logging.ERROR)
 import test_vwap_reliability as h  # noqa: E402
 
 from core.vwap import events as ev  # noqa: E402
+from core.vwap.session import SessionSpec  # noqa: E402
 from core.vwap.strategy import VwapStrategy  # noqa: E402
 from core.vwap.trade_metrics import compute_slippage, holding_minutes_for_exit  # noqa: E402
 import core.vwap.bot as bot_module  # noqa: E402
@@ -210,7 +211,7 @@ def test_bot_reasons():
     with Patched(make_config("virtual_1", max_daily_loss_limit=5.0, initial_balance=10000.0), fake):
         bot = VWAPBot("VIRTUAL_1"); bot.running = True
         bot.daily_baseline_asset = 10000.0
-        bot.last_baseline_date = bot_module.get_session_date(datetime.now(), "22:30")
+        bot.last_baseline_date = SessionSpec.for_market("US", "22:30", "TEST").session_key(datetime.now())
         run_cycles(bot, fake, [[50.0] * 31])
         st = bot.get_status()
         evs = types_of("VIRTUAL_1")

@@ -6,7 +6,10 @@ import json
 import base64
 import hashlib
 import logging
+import secrets
 from cryptography.fernet import Fernet
+
+from core.vwap import login_sessions
 
 logger = logging.getLogger("butler_auth")
 
@@ -233,11 +236,15 @@ class VwapCrypto:
             return False, False
 
     @classmethod
-    def generate_session_token(cls, username: str = "admin") -> str:
-        """토큰 위조를 막기 위해 유저 이름과 현재 시간을 포함한 암호화 세션 토큰을 생성합니다."""
+    def generate_session_token(cls, username: str = "admin", epoch: str = None) -> str:
+        """토큰 위조를 막기 위해 유저 이름과 현재 시간을 포함한 암호화 세션 토큰을 생성합니다.
+        (ADR-0018) 로그인마다 다른 번호(sid)와 로그인 세대(epoch)를 넣어 로그아웃·비밀번호 변경 때 무효로 할 수 있게 합니다.
+        epoch 는 비밀번호를 검사하기 '전'에 읽어 둔 값을 넘깁니다(검사 도중 비밀번호가 바뀐 로그인이 살아남지 않게)."""
         token_data = {
             "username": username,
-            "created_at": time.time()
+            "created_at": time.time(),
+            "sid": secrets.token_hex(16),
+            "epoch": login_sessions.current_epoch() if epoch is None else epoch
         }
         # JSON 문자열로 직렬화 후 Fernet으로 암호화
         serialized = json.dumps(token_data)
@@ -245,26 +252,39 @@ class VwapCrypto:
 
     @classmethod
     def verify_session_token(cls, token: str, max_age_seconds: int = 86400) -> bool:
-        """세션 토큰을 복호화하여 유효성 및 만료 여부(기본 24시간)를 검증합니다."""
+        """세션 토큰을 복호화하여 유효성, 만료 여부(기본 24시간), 로그아웃·비밀번호 변경으로 무효가 됐는지 검증합니다."""
+        return cls._read_session_token(token, max_age_seconds) is not None
+
+    @classmethod
+    def revoke_session_token(cls, token: str, max_age_seconds: int = 86400) -> bool:
+        """(ADR-0018) 로그아웃: 이 토큰을 무효로 합니다(복사본 포함). 이미 유효하지 않으면 할 일이 없으므로 True.
+        Returns: 재시작 후에도 무효가 유지되도록 저장됐는지"""
+        token_data = cls._read_session_token(token, max_age_seconds)
+        if token_data is None:
+            return True
+        return login_sessions.revoke(token_data["sid"], token_data["created_at"] + max_age_seconds)
+
+    @classmethod
+    def _read_session_token(cls, token: str, max_age_seconds: int):
+        """유효한 admin 토큰이면 내용(dict), 아니면 None."""
         if not token:
-            return False
+            return None
         
         decrypted = cls.decrypt(token)
         if not decrypted:
-            return False
+            return None
 
         try:
             token_data = json.loads(decrypted)
-            username = token_data.get("username")
-            created_at = token_data.get("created_at", 0)
-
-            if username != "admin":
-                return False
+            if token_data.get("username") != "admin":
+                return None
 
             # 만료 시간 검증
-            if time.time() - created_at > max_age_seconds:
-                return False
+            if time.time() - token_data.get("created_at", 0) > max_age_seconds:
+                return None
 
-            return True
+            if not login_sessions.is_active(token_data.get("sid"), token_data.get("epoch")):
+                return None
+            return token_data
         except Exception:
-            return False
+            return None
