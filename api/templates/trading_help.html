@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+
+{% block title %}도움말 · Butler{% endblock %}
+{% block page_title %}도움말{% endblock %}
+
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static', filename='trading/trading.css') }}">
+
+<div class="tr-root">
+    <div id="help-subnav"></div>
+    <div class="tr-help">
+        <section aria-labelledby="help-start-title">
+            <h2 id="help-start-title" class="tr-acct-h">처음이라면 이 순서로</h2>
+            <ol class="tr-help-steps">
+                <li><a href="/principles">1. 판단 원리 읽기</a></li>
+                <li><a href="/vwap/lab">2. 백테스트로 시험</a></li>
+                <li><a href="/vwap/paper">3. 가상 계좌로 연습</a></li>
+                <li><a href="/vwap/real">4. 실거래 (실제 돈)</a></li>
+            </ol>
+            <nav class="tr-acct-row tr-acct-gap" aria-label="이 화면 안에서 바로 가기">
+                <a class="tr-btn tr-config-link" href="#help-guide">사용 설명서</a>
+                <a class="tr-btn tr-config-link" href="#help-keys">토스 키와 비밀번호</a>
+                <a class="tr-btn tr-config-link" href="#help-cost">비용과 세금</a>
+            </nav>
+        </section>
+
+        <section id="help-guide" class="tr-acct-section" aria-labelledby="help-guide-title">
+            <h2 id="help-guide-title" class="tr-acct-title">사용 설명서</h2>
+            <p id="help-guide-note" class="tr-small" role="status">불러오는 중입니다.</p>
+            <button id="help-guide-retry" class="tr-btn" type="button" hidden>다시 불러오기</button>
+            <div id="help-guide-body"></div>
+        </section>
+
+        <section id="help-keys" class="tr-acct-section" aria-labelledby="help-keys-title">
+            <h2 id="help-keys-title" class="tr-acct-title">토스 연결 키와 비밀번호</h2>
+            <p class="tr-small">바꿀 칸만 적습니다. 빈 칸은 그대로 둡니다. 저장된 값은 화면에 보이지 않습니다.</p>
+            <form id="help-form" class="tr-help-form" novalidate>
+                <div data-error-top role="status"></div>
+                <div data-path="toss_client_id">
+                    <label for="help-client-id">토스증권 Client ID</label>
+                    <p class="tr-small" data-state="toss_client_id">확인 중</p>
+                    <input id="help-client-id" class="tr-input" type="text" autocomplete="off" autocapitalize="none" spellcheck="false">
+                </div>
+                <div data-path="toss_client_secret">
+                    <label for="help-client-secret">토스증권 Client Secret</label>
+                    <p class="tr-small" data-state="toss_client_secret">확인 중</p>
+                    <input id="help-client-secret" class="tr-input" type="password" autocomplete="new-password">
+                </div>
+                <div data-path="toss_account_seq">
+                    <label for="help-account-seq">토스 계좌식별자 (Account Seq)</label>
+                    <p class="tr-small" data-state="toss_account_seq">확인 중</p>
+                    <input id="help-account-seq" class="tr-input" type="password" autocomplete="new-password">
+                </div>
+                <div data-path="new_admin_password" class="tr-help-split">
+                    <label for="help-new-password">새 로그인 비밀번호</label>
+                    <p class="tr-small">바꿀 때만 적습니다. 10자 이상.</p>
+                    <input id="help-new-password" class="tr-input" type="password" autocomplete="new-password">
+                </div>
+                <div data-path="new_admin_password2">
+                    <label for="help-new-password2">새 비밀번호 한 번 더</label>
+                    <input id="help-new-password2" class="tr-input" type="password" autocomplete="new-password">
+                </div>
+                <div data-path="current_password" class="tr-help-split">
+                    <label for="help-current-password">현재 비밀번호</label>
+                    <p class="tr-small">토스 키·계좌나 비밀번호를 바꿀 때 필요합니다. 비밀번호를 바꾸면 다른 기기의 로그인은 모두 풀립니다.</p>
+                    <input id="help-current-password" class="tr-input" type="password" autocomplete="current-password">
+                </div>
+                <button id="help-save" class="tr-btn tr-primary" type="submit">저장</button>
+            </form>
+        </section>
+
+        <section id="help-cost" class="tr-acct-section" aria-labelledby="help-cost-title">
+            <h2 id="help-cost-title" class="tr-acct-title">비용과 세금</h2>
+            <p><span class="tr-tag">직접 확인</span> <span id="help-fee-note">불러오는 중입니다.</span></p>
+            <p class="tr-acct-gap"><a class="tr-btn tr-config-link" href="/principles">판단 원리 보기</a></p>
+        </section>
+    </div>
+    <noscript><p>이 화면은 자바스크립트를 켜야 보입니다.</p></noscript>
+</div>
+
+<script src="{{ url_for('static', filename='vendor/marked-12.0.2.min.js') }}"></script>
+<script src="{{ url_for('static', filename='vendor/dompurify-3.1.6.min.js') }}"></script>
+<script src="{{ url_for('static', filename='trading/common.js') }}"></script>
+<script src="{{ url_for('static', filename='trading/help.js') }}"></script>
+{% endblock %}

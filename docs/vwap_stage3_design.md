@@ -1,5 +1,7 @@
 # VWAP 3단계 구현 명세 — 섀도우 / 리플레이 / 봉 적재 / 전략 플러그인
 
+> **예전 봇의 설계 기록입니다.** 이 기능들은 2026-12 에 화면과 서버에서 떼어 냈습니다. 지금 구조는 [`trading_design.md`](trading_design.md) 를 보세요(옛 봇과의 관계는 9.4장).
+
 - 작성: 2026-10-05 (시니어 개발자), 상태: **설계 확정 대기 (ADR-0007 Proposed)**
 - 결정 근거: [`docs/adr/0007-vwap-shadow-replay-strategy-plugin.md`](adr/0007-vwap-shadow-replay-strategy-plugin.md), 선행 [ADR-0006](adr/0006-vwap-signal-redesign.md)
 - 대상: `C:\Users\user\butler_pjt\dev_pjt\my_butler` (커밋·sync_s9는 사용자 요청 시에만)

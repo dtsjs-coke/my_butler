@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+
+{% block title %}자동매매 · Butler{% endblock %}
+{% block page_title %}자동매매{% endblock %}
+
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static', filename='trading/trading.css') }}">
+
+<div class="tr-root">
+    <div id="home-subnav"></div>
+    <div id="home-stale" class="tr-banner" role="status" hidden></div>
+    <div class="tr-home">
+        <ul id="home-alerts" aria-label="주의할 일"></ul>
+
+        <section class="tr-real" aria-labelledby="home-real-title">
+            <a class="tr-real-link" href="/vwap/real">
+                <span><b id="home-real-title" class="tr-real-label">실제 돈</b> <span id="home-real-state" class="tr-tag">확인 중</span></span>
+                <span id="home-real-ticker" class="tr-num tr-acct-right"></span>
+                <span id="home-real-reason" class="tr-small is-wide">실거래 상태를 읽는 중입니다.</span>
+                <span class="tr-real-go is-wide">실거래 화면 열기</span>
+            </a>
+        </section>
+
+        <div class="tr-home-cols">
+        <section class="tr-acct-section" aria-labelledby="home-paper-title">
+            <div class="tr-acct-between">
+                <h2 id="home-paper-title" class="tr-acct-h">가상 계좌</h2>
+                <a class="tr-btn tr-config-link" href="/vwap/paper#new/1">계좌 만들기</a>
+            </div>
+            <p id="home-paper-note" class="tr-small" role="status">불러오는 중입니다.</p>
+            <ul id="home-accounts" class="tr-acct-list"></ul>
+        </section>
+
+        <section class="tr-acct-section" aria-labelledby="home-events-title">
+            <h2 id="home-events-title" class="tr-acct-h">최근 일</h2>
+            <p id="home-events-note" class="tr-small" role="status">불러오는 중입니다.</p>
+            <ul id="home-events" class="tr-log"></ul>
+        </section>
+        </div>
+    </div>
+    <noscript><p>이 화면은 자바스크립트를 켜야 보입니다. <a href="/vwap/real">실거래 화면</a></p></noscript>
+</div>
+
+<script src="{{ url_for('static', filename='trading/chart-theme.js') }}"></script>
+<script src="{{ url_for('static', filename='trading/common.js') }}"></script>
+<script src="{{ url_for('static', filename='trading/paper.js') }}"></script>
+<script src="{{ url_for('static', filename='trading/home.js') }}"></script>
+{% endblock %}

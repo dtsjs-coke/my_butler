@@ -31,7 +31,8 @@ BACKUP_DIRS = ("data", "core/agent_state")
 STATE_FILE = os.path.join(PROJECT_ROOT, "data", "backup_state.json")
 
 EXCLUDED_NAMES = {"news.json", "vwap_secret.key", "backup_state.json"}
-EXCLUDED_DIRS = {"replay_cache", "__pycache__"}
+EXCLUDED_DIRS = {"replay_cache", "trade_cache", "trash", "__pycache__"}
+RESULTS_PREFIX = "data/trade_accounts/results/"      # 저장한 백테스트 결과. 상한을 넘을 때만 뺍니다(다시 계산할 수 있음)
 EXCLUDED_SUFFIXES = (".tmp", ".key", ".pem", ".bkp")
 
 MAGIC = b"BUTLERBK\x01"            # 끝 1바이트가 형식 버전
@@ -114,6 +115,7 @@ def get_status():
         "last_error":state.get("last_error"),
         "last_error_at": state.get("last_error_at"),
         "broken_files": state.get("broken_files") or [],
+        "results_left_out": bool(state.get("results_left_out")),
     }
 
 
@@ -141,11 +143,13 @@ def collect_files():
     return found
 
 
-def build_archive(archive_path):
-    """tar.gz 를 만들고 (파일 수, 읽지 못했거나 깨진 파일 이름) 을 돌려줍니다."""
+def build_archive(archive_path, results=True):
+    """tar.gz 를 만들고 (파일 수, 읽지 못했거나 깨진 파일 이름) 을 돌려줍니다. results=False 면 저장한 백테스트 결과를 뺍니다."""
     count, broken = 0, []
     with tarfile.open(archive_path, "w:gz") as tar:
         for relative, path in collect_files():
+            if not results and relative.startswith(RESULTS_PREFIX):
+                continue
             try:
                 with open(path, "rb") as f:  # 한 번에 읽어 쓰는 중인 파일도 크기가 어긋나지 않게
                     content = f.read()
@@ -196,12 +200,12 @@ def decrypt_bytes(blob, passphrase):
         raise BackupError("암호가 틀렸거나 파일이 손상되었습니다.") from None
 
 
-def make_backup(passphrase):
+def make_backup(passphrase, results=True):
     """(암호화된 바이트, 깨진 파일 목록). 평문 압축 파일은 임시 폴더에서 바로 지웁니다."""
     tmp_dir = tempfile.mkdtemp(prefix="butler_backup_")
     try:
         archive_path = os.path.join(tmp_dir, "backup.tar.gz")
-        _, broken = build_archive(archive_path)
+        _, broken = build_archive(archive_path, results)
         with open(archive_path, "rb") as f:
             plain = f.read()
         return encrypt_bytes(plain, passphrase), broken
@@ -295,12 +299,12 @@ def _record_failure(message):
     update_state(**changes)
 
 
-def _record_success(size, name, broken):
+def _record_success(size, name, broken, results=True):
     now = now_kst()
     print(f"[Backup] 완료: {size:,} bytes")
     state = load_state()
     changes = {"last_success_at": now.strftime(TIME_FORMAT), "last_size": size, "last_name": name,
-               "last_error": None, "last_error_at": None, "broken_files": broken}
+               "last_error": None, "last_error_at": None, "broken_files": broken, "results_left_out": not results}
     if not state.get("first_success_notified"):
         if _notify(f"✅ **자동 백업이 처음으로 성공했습니다** ({size:,} bytes). 암호는 S9 밖에도 보관해 주세요."):
             changes["first_success_notified"] = True
@@ -322,7 +326,10 @@ def _run_locked(attempts, sleep):
     try:
         if not UPLOAD_URL_RE.fullmatch(settings["url"]):
             raise BackupError("업로드 주소 형식이 올바르지 않습니다(https://script.google.com/macros/s/.../exec).")
-        blob, broken = make_backup(settings["passphrase"])
+        results, (blob, broken) = True, make_backup(settings["passphrase"])
+        if len(blob) > MAX_UPLOAD_BYTES:
+            print("[Backup] 20MB 를 넘어 저장한 백테스트 결과를 빼고 다시 만듭니다.")
+            results, (blob, broken) = False, make_backup(settings["passphrase"], results=False)
         if len(blob) > MAX_UPLOAD_BYTES:
             raise BackupError("백업 파일이 20MB 를 넘어 올릴 수 없습니다.")
         for attempt in range(1, attempts + 1):
@@ -335,7 +342,7 @@ def _run_locked(attempts, sleep):
                     raise
                 print(f"[Backup] {attempt}번째 시도 실패, 10분 뒤 다시: {e}")
                 sleep(RETRY_WAIT_SEC)
-        _record_success(len(blob), name, broken)
+        _record_success(len(blob), name, broken, results)
         return "success"
     except BackupError as e:
         _record_failure(str(e))

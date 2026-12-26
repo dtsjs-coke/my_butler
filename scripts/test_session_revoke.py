@@ -119,7 +119,7 @@ def test_password_change():
              "공백만": (dict(new_admin_password=" " * 12, current_password=PW), 400, "invalid_value"),
              "현재 비밀번호가 글자가 아님": (dict(new_admin_password=NEW_PW, current_password=[1]), 403, "current_password_required")}
     for name, (body, status, reason) in cases.items():
-        r = save(a, real_x_percent=3.0, **body)
+        r = save(a, toss_client_id="cid2", **body)
         j = r.get_json()
         check(f"{name} → {status} {reason}, 아무것도 저장 안 함", r.status_code == status and j["reason"] == reason and j["message"]
               and g.raw() == before, (r.status_code, j))
@@ -139,10 +139,10 @@ def test_toss_keys():
     a = login()[0]
     masked = a.get("/vwap/api/config").get_json()["config"]
     r = save(a, toss_client_id=masked["toss_client_id"], toss_client_secret=masked["toss_client_secret"],
-             toss_account_seq=masked["toss_account_seq"], real_x_percent=3.0)
+             toss_account_seq=masked["toss_account_seq"])
     cfg = VwapConfigManager.load_config()
     check("화면에 보이던 값 그대로 저장 → 비밀번호 요구 없음, 키 보존", r.status_code == 200 and cfg["toss_client_secret"] == "secret-abcdef"
-          and cfg["toss_account_seq"] == "12345" and cfg["real_x_percent"] == 3.0, r.get_json())
+          and cfg["toss_account_seq"] == "12345", r.get_json())
     r = save(a, toss_client_secret="", toss_account_seq=None, toss_client_id="cid")
     check("비워 두면 바꾸지 않음", r.status_code == 200 and VwapConfigManager.load_config()["toss_client_secret"] == "secret-abcdef")
     before = g.raw()
@@ -153,7 +153,9 @@ def test_toss_keys():
     cfg = VwapConfigManager.load_config()
     check("현재 비밀번호가 맞으면 저장", r.status_code == 200 and cfg["toss_client_secret"] == "another-secret" and cfg["toss_account_seq"] == "99999")
     check("토스 키만 바꾸면 로그인은 풀리지 않음", alive(a))
-    check("매매 설정만 저장할 때는 비밀번호 필요 없음", save(a, real_n_percent=1.0).status_code == 200)
+    before = g.raw()
+    r = save(a, toss_client_secret="third-secret", real_n_percent=1.0, current_password=PW)
+    check("받지 않는 칸이 섞이면 400, 아무것도 저장하지 않음", r.status_code == 400 and g.raw() == before, r.get_json())
 
 
 def test_throttle_shared():

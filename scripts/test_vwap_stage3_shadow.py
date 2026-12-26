@@ -830,131 +830,8 @@ def test_s3_compare():
 
 
 # ---------------------------------------------------------------------------
-# T-A1
-# ---------------------------------------------------------------------------
-def test_a1_api():
-    print("\nT-A1(섀도우). API 2개: 401, 정상 구조(ticker 포함), days 검증 400, 훅 등록")
-    from flask import Flask
-    import api.vwap_api as vapi
-    from core.vwap.crypto import VwapCrypto
-
-    app = Flask(__name__, template_folder=os.path.join(PROJECT_ROOT, "api", "templates"))
-    app.register_blueprint(vapi.vwap_bp, url_prefix="/vwap")
-    anon, cli = app.test_client(), app.test_client()
-    cli.set_cookie("vwap_session", VwapCrypto.generate_session_token("admin"))
-
-    check("REAL 봇에 'shadow' 훅이 등록됨 (러너.hook), 순서 [bars_store, shadow]",
-          [n for n, _ in vapi.real_bot._post_cycle_hooks] == ["bars_store", "shadow"]
-          and dict(vapi.real_bot._post_cycle_hooks)["shadow"] == vapi.shadow_runner.hook)
-    check("가상 봇 1~3 에는 섀도우 훅 없음", all([n for n, _ in b._post_cycle_hooks] == ["bars_store"] for b in vapi.virtual_bots.values()))
-
-    r1, r2 = anon.get("/vwap/api/shadow/status"), anon.get("/vwap/api/shadow/compare")
-    check("세션 없으면 401 (status, compare)", (r1.status_code, r2.status_code) == (401, 401)
-          and r1.get_json()["reason"] == "unauthorized" and r2.get_json()["reason"] == "unauthorized")
-
-    # 실제 두 봇을 한 번 돌려 데이터를 만든 뒤(Env 종료 = 설정 패치 해제), 러너를 API 에 주입하고 임시 설정 파일로 API 호출
-    with Env() as env:
-        run_limit_roundtrip(env)
-    vapi.shadow_runner = env.runner
-    vapi.real_bot.running = False
-    cfg = make_config("real", ticker="005930")
-    cfg.update({"toss_client_id": "", "toss_client_secret": "", "toss_account_seq": ""})
-    VwapConfigManager.save_config(cfg)
-
-    class _DT(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return datetime(2026, 10, 6, 9, 0, 0)
-    shadow_module.datetime = _DT
-    try:
-        st = cli.get("/vwap/api/shadow/status")
-        sj = st.get_json()
-        keys = {"enabled", "following", "real_running", "last_cycle_id", "last_run_at", "last_duration_ms", "synced_at",
-                "sync_reason", "ticker", "position", "cash", "reason_code", "reason_text", "signal"}
-        check("status 200 + 계약 필드 + following=REAL + real_running=false + enabled(설정값)",
-              st.status_code == 200 and sj["status"] == "success" and keys <= set(sj["shadow"])
-              and sj["shadow"]["following"] == "REAL" and sj["shadow"]["real_running"] is False and sj["shadow"]["enabled"] is True,
-              f"{sj}")
-        check("status 값: last_cycle_id=마지막 REAL 주기, sync_reason=FIRST_SYNC, ticker=TEST, 마지막 판단 사유 존재",
-              sj["shadow"]["last_cycle_id"] == CID[3] and sj["shadow"]["sync_reason"] == "FIRST_SYNC"
-              and sj["shadow"]["ticker"] == "TEST" and sj["shadow"]["reason_code"] and isinstance(sj["shadow"]["last_duration_ms"], float),
-              f"{sj['shadow']}")
-        cp = cli.get("/vwap/api/shadow/compare")
-        cj = cp.get_json()
-        check("compare 200(기본 days=7) + status/ticker/tickers/period/summary/pairs, ticker 는 현재 REAL 설정(005930)",
-              cp.status_code == 200 and cj["status"] == "success" and cj["ticker"] == "005930" and cj["period"]["days"] == 7
-              and {"real", "shadow", "verdicts", "match_rate_pct", "net_pnl_gap"} <= set(cj["summary"]) and "pairs" in cj
-              and cj["tickers"] == ["TEST"], f"{ {k: cj[k] for k in cj if k != 'pairs'} }")
-        check("compare 의 verdicts 키 7개 전부 + MATCH 2",
-              set(cj["summary"]["verdicts"]) == set(shadow_module.VERDICTS)
-              and cj["summary"]["verdicts"]["MATCH"] == 2 and len(cj["pairs"]) == 2)
-        c1 = cli.get("/vwap/api/shadow/compare?days=1").get_json()
-        c30 = cli.get("/vwap/api/shadow/compare?days=30").get_json()
-        check("days=1 / days=30 정상(period.days 반영)", c1["period"]["days"] == 1 and c30["period"]["days"] == 30)
-        bad = ["0", "31", "-1", "abc", "7.5", "", "1e1", "100"]
-        codes = [(b_, cli.get(f"/vwap/api/shadow/compare?days={b_}")) for b_ in bad]
-        check("days 범위 밖·형식 오류 8종 → 400 invalid_params + 한글 message",
-              all(r.status_code == 400 and r.get_json()["reason"] == "invalid_params" and r.get_json()["message"] for _, r in codes),
-              f"{[(b_, r.status_code) for b_, r in codes]}")
-        VwapConfigManager.save_config(dict(cfg, shadow_enabled=False))
-        en = cli.get("/vwap/api/shadow/status").get_json()["shadow"]["enabled"]
-        check("status.enabled 는 shadow_enabled 설정을 그대로 반영", en is False)
-        keep = vapi.shadow_runner
-        vapi.shadow_runner = None
-        try:
-            a, b = cli.get("/vwap/api/shadow/status"), cli.get("/vwap/api/shadow/compare")
-            check("SR-3: 섀도우 초기화 실패(shadow_runner=None) → status/compare 503 shadow_unavailable",
-                  (a.status_code, b.status_code) == (503, 503) and a.get_json()["reason"] == b.get_json()["reason"] == "shadow_unavailable")
-        finally:
-            vapi.shadow_runner = keep
-    finally:
-        shadow_module.datetime = datetime
-
-
 def test_qa_minor():
-    print("\nT-QA. 경미 이슈 1~4: shadow import 격리 / 폐기 후 원장 / 청산 결정 단위 요약 / 시장가 order_price")
-    # --- (1) shadow import 실패 격리: vwap_api 가 로드되고 restore_active_bots 가 호출되며 섀도우 API 는 503
-    import importlib.util
-    import core.vwap as vwap_pkg
-    from flask import Flask
-    from core.vwap.crypto import VwapCrypto
-    hk.fresh_dir()
-    cfg = make_config("real", ticker="005930")
-    cfg.update({"toss_client_id": "", "toss_client_secret": "", "toss_account_seq": "", "real_is_running": True})
-    VwapConfigManager.save_config(cfg)
-    started = []
-    orig_start = VWAPBot.start
-    VWAPBot.start = lambda self_: started.append(getattr(self_, "mode", "?")) or True      # 실제 봇 스레드를 띄우지 않음
-    saved_mod, saved_attr = sys.modules.get("core.vwap.shadow"), getattr(vwap_pkg, "shadow", None)
-    sys.modules["core.vwap.shadow"] = None                                                   # import 시 ImportError
-    if hasattr(vwap_pkg, "shadow"):
-        delattr(vwap_pkg, "shadow")
-    try:
-        spec = importlib.util.spec_from_file_location("vwap_api_noshadow", os.path.join(PROJECT_ROOT, "api", "vwap_api.py"))
-        mod = importlib.util.module_from_spec(spec)
-        load_err = None
-        try:
-            spec.loader.exec_module(mod)
-        except Exception as e:
-            load_err = e
-    finally:
-        sys.modules["core.vwap.shadow"] = saved_mod
-        if saved_mod is None:
-            sys.modules.pop("core.vwap.shadow", None)
-        if saved_attr is not None:
-            vwap_pkg.shadow = saved_attr
-        VWAPBot.start = orig_start
-    check("shadow import 실패 시에도 vwap_api 가 로드됨 (shadow_runner=None, vwap_shadow=None)",
-          load_err is None and mod.shadow_runner is None and mod.vwap_shadow is None, f"{load_err!r}")
-    check("shadow import 실패 시에도 restore_active_bots 가 REAL 자동 복구(start)를 호출함", "REAL" in started, f"{started}")
-    app = Flask(__name__, template_folder=os.path.join(PROJECT_ROOT, "api", "templates"))
-    app.register_blueprint(mod.vwap_bp, url_prefix="/vwap")
-    cli = app.test_client()
-    cli.set_cookie("vwap_session", VwapCrypto.generate_session_token("admin"))
-    a, b = cli.get("/vwap/api/shadow/status"), cli.get("/vwap/api/shadow/compare")
-    check("shadow import 실패 시 status/compare 둘 다 503 shadow_unavailable",
-          (a.status_code, b.status_code) == (503, 503) and a.get_json()["reason"] == b.get_json()["reason"] == "shadow_unavailable")
-
+    print("\nT-QA. 경미 이슈 1~4: 폐기 후 원장 / 청산 결정 단위 요약 / 시장가 order_price")
     # --- (2) 폐기 후 오래된 원장이 status 에 남지 않음
     with Env(pos=(5.0, 100.0)) as env:
         env.step(BASE + [100.0])
@@ -1047,7 +924,7 @@ def main():
     print("=" * 70)
     print(" VWAP 3단계 JR-3 — 섀도우 모드 (임시 DATA_DIR: %s)" % h.TMP_DIR)
     print("=" * 70)
-    for fn in (test_s1_shadow_bot, test_s1_skips, test_s1_panic, test_s2_resync, test_s3_compare, test_a1_api, test_qa_minor, test_perf):
+    for fn in (test_s1_shadow_bot, test_s1_skips, test_s1_panic, test_s2_resync, test_s3_compare, test_qa_minor, test_perf):
         try:
             fn()
         except Exception:

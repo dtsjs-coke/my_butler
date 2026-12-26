@@ -36,6 +36,7 @@ from core.car_alerts import start_car_alerts
 from core.card_alerts import start_card_alerts
 from core.backup_service import start_backup_service
 from api.flask_app import run_flask
+from api.vwap_api import start_accounts
 from utils.system_status import get_system_status_embed, get_battery_short_report
 from utils.security import safe_subprocess_env
 from core.srt import service as srt_service
@@ -487,6 +488,7 @@ async def main():
                 await client.close()
 
 if __name__ == "__main__":
+    start_accounts()  # 가상 계좌 매매. Discord 에 연결되지 않아도 돌아야 하므로 on_ready 가 아니라 여기서 켭니다
     try:
         asyncio.run(main())
     except KeyboardInterrupt:

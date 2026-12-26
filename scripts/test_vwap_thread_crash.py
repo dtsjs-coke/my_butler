@@ -14,8 +14,8 @@ VWAP 봇 루프 스레드 비정상 종료 = 자동정지(ADR-0017) 검증 스�
   5. 정상 stop → 스레드 정상 종료, 자동정지 기록 없음
   6. get_status 보조 안전장치 — running=True 인데 스레드가 이미 죽어 있으면 정지로 표시 + 영속화(1회만 알림),
      thread=None(섀도우·직접 호출)은 대상 아님
-  7. 스레드 사망 → 서버 재시작(restore_active_bots) 연계: 다시 켜지지 않고 사유 표시
-  8. 대시보드 START(api_control) 직후 스레드가 죽어도 자동정지 기록이 남음(저장 → start() 순서, ADR-0018).
+  7. 스레드 사망 → 서버 재시작(retire_old_bots) 연계: 다시 켜지지 않고 까닭이 남음
+  8. START(저장) 직후 스레드가 죽어도 자동정지 기록이 남음(저장 → start() 순서, ADR-0018).
      그래도 다른 저장이 기록을 덮어쓴 경우에는 다음 상태 조회가 한 번 되살림. 사용자가 다시 START 하면
      (저장과 start() 사이에 상태 조회가 끼어들어도) 되살리지 않음
   9. start() 안에서 스레드 생성 자체가 실패(can't start new thread) → 상태 조회가 정지로 처리
@@ -316,25 +316,20 @@ def test_status_safeguard():
 
 
 # ---------------------------------------------------------------------------
-STARTED = []
-_orig_start = VWAPBot.start
-
-
-def _fake_start(self):
-    STARTED.append(self.mode)
-    return True
+def temp_hub():
+    """옛 실거래를 끄면 사건을 적으므로, 운영 data/ 가 아니라 임시 폴더의 실행기를 둡니다."""
+    from core.trading import status
+    from core.trading.accounts import AccountStore
+    from core.trading.paper_runner import PaperHub
+    status._hub = PaperHub(AccountStore(os.path.join(h.TMP_DIR, "trade_accounts")), object(), None)
 
 
 def test_crash_then_restart():
-    print("\n7. 스레드 사망 → 서버 재시작(restore_active_bots) 연계")
-    h.reset_data_dir()  # 설정 파일 없음 → import 시 복구 대상 없음
-    VWAPBot.start = _fake_start
-    try:
-        import api.vwap_api as vapi
-    finally:
-        VWAPBot.start = _orig_start
+    print("\n7. 스레드 사망 → 서버 재시작(retire_old_bots) 연계")
+    h.reset_data_dir()  # 설정 파일 없음
+    import api.vwap_api as vapi
+    temp_hub()
 
-    h.reset_data_dir()
     seed_config(real_is_running=True, virtual_1_is_running=True)
     VwapConfigManager.save_tracked_orders({"orders": {}, "last_qty": {"TEST": "abc"}}, "REAL")
     bot = VWAPBot("REAL")
@@ -342,95 +337,53 @@ def test_crash_then_restart():
     bot.start()
     bot.thread.join(WAIT)
 
-    STARTED.clear()
-    for b in list(vapi.virtual_bots.values()) + [vapi.real_bot]:
-        b.running = False
-        b._stop_note = ""
-    VWAPBot.start = _fake_start
-    try:
-        vapi.restore_active_bots()
-    finally:
-        VWAPBot.start = _orig_start
-    check("restore → REAL 은 다시 켜지지 않음, VIRTUAL_1 은 정상 복구", STARTED == ["VIRTUAL_1"], f"{STARTED}")
-    note = vapi.real_bot._stop_note
-    check("재시작 후 REAL 정지 사유 '자동 정지됨(...)'에 스레드 비정상 종료 표시",
-          note.startswith("자동 정지됨(") and "루프 스레드 비정상 종료" in note and "START" in note, note[:80])
+    vapi.retire_old_bots()
+    after = read_file_config()
+    record = after.get("real_auto_stop") or {}
+    check("재시작 정리 → 스레드 사망 까닭은 그대로 남고 다시 켜지지 않음", after.get("real_is_running") is False
+          and record.get("reason_code") == "THREAD_CRASH" and "루프 스레드 비정상 종료" in VWAPBot.auto_stop_note(record), f"{record}")
+    check("켜짐이던 가상 봇은 꺼지고 MOVED 기록", after.get("virtual_1_is_running") is False
+          and (after.get("virtual_1_auto_stop") or {}).get("reason_code") == "MOVED", f"{after.get('virtual_1_auto_stop')}")
 
 
-def test_start_api_overwrites_record():
-    print("\n8. START 직후 스레드 사망 → 기록 유지 / 다른 저장이 덮어쓴 경우 → 상태 조회가 복원")
-    import api.vwap_api as vapi              # 7번에서 이미 안전하게 import 됨
-    from flask import Flask
-    from core.vwap.crypto import VwapCrypto
+def test_status_restores_record():
+    print("\n8. 스레드 사망 기록을 다른 저장이 덮어쓴 경우 → 상태 조회가 복원")
     h.reset_data_dir()
-    seed_config(real_is_running=False, virtual_1_is_running=True, real_ticker="KEEP")
-    VwapConfigManager.save_tracked_orders({"orders": {}, "last_qty": {"TEST": "abc"}}, "REAL")
-    bot = VWAPBot("REAL")
+    seed_config(virtual_1_is_running=True, virtual_2_is_running=True, virtual_1_ticker="KEEP")
+    bot = VWAPBot("VIRTUAL_1")
     events = capture_emits(bot)
+
+    def boom_step():                         # 주기 밖에서 난 예외라 스레드가 끝납니다
+        raise ValueError("시험")
+
     bot._loop_step = lambda: None
+    bot._log_trade_file_warnings = boom_step
     real_start = bot.start
-
-    def start_then_die():
-        ok = real_start()
-        bot.thread.join(WAIT)                # START 요청이 끝나기 전에 스레드 사망·영속화까지 끝나는 순서를 고정
-        return ok
-
-    bot.start = start_then_die
-    app = Flask(__name__)
-    app.register_blueprint(vapi.vwap_bp, url_prefix="/vwap")
-    cli = app.test_client()
-    cli.set_cookie("vwap_session", VwapCrypto.generate_session_token("admin"))
-    orig_bot = vapi.real_bot
-    vapi.real_bot = bot
-    try:
-        r = cli.post("/vwap/api/control", json={"action": "start", "mode": "REAL"})
-        kept = read_file_config()
-        check("START 200 직후 스레드가 죽어도 자동정지 기록이 파일에 남음(API 저장이 덮지 않음)",
-              r.status_code == 200 and kept.get("real_is_running") is False and bot.running is False
-              and (kept.get("real_auto_stop") or {}).get("reason_code") == "THREAD_CRASH", f"{r.status_code}")
-
-        # 다시 START: '가동 중' 저장과 start() 사이에 대시보드의 상태 조회가 끼어드는 순서를 고정
-        bot._load_tracked = lambda: None
-
-        def status_then_start():
-            bot.get_status()
-            return real_start()
-
-        bot.start = status_then_start
-        r = cli.post("/vwap/api/control", json={"action": "start", "mode": "REAL"})
-        again = read_file_config()
-        check("다시 START 도중 상태 조회가 끼어들어도 가동 중으로 저장됨(옛 기록이 되살아나지 않음)",
-              r.status_code == 200 and bot.running is True and again.get("real_is_running") is True
-              and again.get("real_auto_stop") is None, f"{again.get('real_auto_stop')}")
-        t = bot.thread
-        bot.stop()
-        t.join(WAIT)
-        del bot._load_tracked                # 다시 원래의 손상된 파일 읽기로
-        bot.start = start_then_die
-        events.clear()
-        cli.post("/vwap/api/control", json={"action": "start", "mode": "REAL"})
-    finally:
-        vapi.real_bot = orig_bot
-    VwapConfigManager.set_run_state("REAL", True, auto_stop=None)   # 다른 저장이 기록을 덮어쓴 상황
+    real_start()
+    bot.thread.join(WAIT)
+    kept = read_file_config()
+    check("스레드가 죽으면 자동정지 기록이 파일에 남음", kept.get("virtual_1_is_running") is False
+          and (kept.get("virtual_1_auto_stop") or {}).get("reason_code") == "THREAD_CRASH", f"{kept.get('virtual_1_auto_stop')}")
+    VwapConfigManager.set_run_state("VIRTUAL_1", True, auto_stop=None)   # 다른 저장이 기록을 덮어쓴 상황
     clobbered = read_file_config()
     st = bot.get_status()
     after = read_file_config()
-    check("상태 조회 후 real_is_running=False + 자동정지 기록 복원(원래 예외 이름 유지)",
-          after.get("real_is_running") is False
-          and (after.get("real_auto_stop") or {}).get("reason_code") == "THREAD_CRASH"
-          and "ValueError" in str((after.get("real_auto_stop") or {}).get("text")), f"{after.get('real_auto_stop')}")
-    check("바뀐 키는 real 두 개뿐, 화면은 정지 상태",
-          changed_keys(clobbered, after) == ["real_auto_stop", "real_is_running"] and st["is_running"] is False,
+    check("상태 조회 후 virtual_1_is_running=False + 자동정지 기록 복원(원래 예외 이름 유지)",
+          after.get("virtual_1_is_running") is False
+          and (after.get("virtual_1_auto_stop") or {}).get("reason_code") == "THREAD_CRASH"
+          and "ValueError" in str((after.get("virtual_1_auto_stop") or {}).get("text")), f"{after.get('virtual_1_auto_stop')}")
+    check("바뀐 키는 virtual_1 두 개뿐, 화면은 정지 상태",
+          changed_keys(clobbered, after) == ["virtual_1_auto_stop", "virtual_1_is_running"] and st["is_running"] is False,
           f"{changed_keys(clobbered, after)}")
     raw = raw_config()
     bot.get_status()
     check("다시 조회해도 파일을 또 쓰지 않고, BOT_STOP(THREAD_CRASH)도 1회뿐",
           raw_config() == raw and sum(1 for e in events if e[1] == "THREAD_CRASH") == 1, f"{events}")
 
-    bot._load_tracked = lambda: None         # 원인 해소 후 사용자가 다시 START
+    bot._log_trade_file_warnings = lambda: None   # 원인 해소 후 사용자가 다시 START
     real_start()
     t = bot.thread
-    VwapConfigManager.set_run_state("REAL", True, auto_stop=None)
+    VwapConfigManager.set_run_state("VIRTUAL_1", True, auto_stop=None)
     raw = raw_config()
     st = bot.get_status()
     check("정상 재가동 중에는 되살리지 않음", raw_config() == raw and st["is_running"] is True)
@@ -472,7 +425,7 @@ def main():
     print("=" * 70)
     tests = [test_real_load_tracked_crash, test_virtual_finally_crash, test_generation_swap_no_false_positive,
              test_crash_after_user_stop, test_normal_stop, test_status_safeguard, test_crash_then_restart,
-             test_start_api_overwrites_record, test_thread_start_failure]
+             test_status_restores_record, test_thread_start_failure]
     for fn in tests:
         try:
             fn()

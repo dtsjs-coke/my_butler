@@ -141,7 +141,7 @@
                 i.remaining_days < 0 ? '만료됨' : dueText(i.remaining_days), i.remaining_days <= 7), '곧 만료되는 카드가 없습니다.');
             renderSection('subscription', data.subscription, i => row(
                 i.name, `만료 ${i.end_date}`, dueText(i.remaining_days), i.remaining_days <= 1), '곧 만료되는 구독이 없습니다.');
-            renderSection('bot', data.bot, i => row(i.name, i.reason, i.running ? '가동 중' : '정지', false), '봇 정보가 없습니다.');
+            renderSection('bot', data.bot, i => row(i.name, i.reason, i.auto_stopped ? '자동으로 멈춤' : i.running ? '켜짐' : '꺼짐', i.auto_stopped), '아직 만든 계좌가 없습니다.');
             showTodo('todo-cards');
             const manage = document.getElementById('btn-manage-news');
             manage.classList.remove('hidden');
@@ -169,6 +169,7 @@
             const parts = [data.running ? '실행 중...' : `마지막 성공: ${data.last_success_at || '아직 없음'}`];
             if (data.last_error && !data.running) parts.push(`최근 실패: ${data.last_error}`);
             if (data.broken_files.length) parts.push(`손상 파일 ${data.broken_files.length}개`);
+            if (data.results_left_out) parts.push('용량이 커서 저장한 백테스트 결과는 뺐습니다');
             text.textContent = parts.join(' · ');
             button.disabled = data.running;
             if (data.running) setTimeout(loadBackup, 5000);

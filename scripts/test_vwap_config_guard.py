@@ -3,13 +3,11 @@ VWAP 설정 범위 검사·봇 시작 거부·실행 중 방어·승률(ADR-0018
 
 검증 항목
   1. 값 검사 함수: 항목별 경계값, NaN/inf/빈 값/참거짓/글자, 형식(종목·시각·봉 주기), 기본 설정과 현재 운영 값 통과
-  2. 설정 저장 API: 틀린 값 400 + 한글 이유, 한 항목이라도 틀리면 파일 그대로, 정상 저장, 파일 손상·쓰기 실패
-  3. START API: 틀린 설정이면 모든 모드에서 거부(파일 그대로), '가동 중' 저장이 스레드 시작보다 먼저, 실패 시 되돌림
+  2. 설정 저장 API: 매매 설정 칸은 400(파일 그대로), 파일 손상·쓰기 실패
   4. 가동 중 설정이 틀려짐: 신규 매수 안 함·남은 매수 주문 정리, 보유 주식은 마지막 정상 설정으로 손절·매도, 알림 1회, 복귀
   5. 재시작 직후부터 틀린 설정: 안전 기본값으로 손절, 종목을 모르면 보류 + CRITICAL
-  6. 상태 API 승률 = 이익 청산 / 전체 청산 (매수 기록 제외)
-  7. 화면: 입력칸 범위가 서버 규칙과 같음, 확인창·이유 표시 코드 존재
-  8. 네트워크 연결 시도 0회, 운영 data/ 해시 전후 동일
+  6. 공백·소문자가 섞인 값, 깨진 값이 있는 정지 봇의 상태
+  7. 네트워크 연결 시도 0회, 운영 data/ 해시 전후 동일
 
 실행:  python scripts/test_vwap_config_guard.py
 """
@@ -155,95 +153,23 @@ def test_save_api():
     seed(real_x_percent=2.0)
     c = client()
     before = raw()
-    r = c.post("/vwap/api/config", json={"real_n_percent": 1.5, "real_x_percent": 0, "real_k_percent": 700})
-    b = r.get_json()
-    check("틀린 항목 2개 → 400 invalid_value, 두 항목의 이유를 모두 한글로 안내", r.status_code == 400 and b["reason"] == "invalid_value"
-          and "실거래 손절 비율(X%): 0.1~20%" in b["message"] and "실거래 투자 비중(K%): 0.1~100%" in b["message"]
-          and "매수 이격률" not in b["message"], b)
-    check("한 항목이라도 틀리면 아무것도 저장하지 않음", raw() == before)
-    codes = [c.post("/vwap/api/config", data=body, content_type="application/json").status_code
-             for body in ('{"real_x_percent": NaN}', '{"virtual_2_k_percent": Infinity}', '{"real_n_percent": 1e999}',
-                          '{"max_daily_loss_limit": 90}', '{"real_ticker": "../x"}', '{"real_n_percent": null}', '[1]',
-                          '{"replay_timeout_sec": "abc"}')]
-    check("NaN·Infinity·1e999·공통 한도·종목 경로·null·배열·글자 → 모두 400, 파일 그대로", set(codes) == {400} and raw() == before, codes)
-
-    r = c.post("/vwap/api/config", json={"real_ticker": "aapl", "real_x_percent": "2.5", "real_initial_balance": 0,
-                                         "real_start_time": "", "real_adx_period": "20"})
-    f = file_config()
-    check("정상 값 저장(형 변환 포함), 자본금 0 유지", r.status_code == 200 and f["real_ticker"] == "AAPL" and f["real_x_percent"] == 2.5
-          and f["real_initial_balance"] == 0 and f["real_adx_period"] == 20, r.get_json())
+    bodies = [{"real_x_percent": 3}, {"virtual_1_ticker": "AAPL"}, {"replay_timeout_sec": 45}, {"shadow_enabled": True},
+              {"toss_client_id": "x", "real_is_running": True}]
+    codes = [c.post("/vwap/api/config", json=body).status_code for body in bodies]
+    check("매매 설정·실행 상태 칸이 하나라도 있으면 400, 파일 그대로", codes == [400] * len(bodies) and raw() == before, codes)
+    check("배열 본문 → 400", c.post("/vwap/api/config", data="[1]", content_type="application/json").status_code == 400)
 
     with mock.patch.object(cm, "_write_json_atomic", side_effect=OSError("disk full")):
-        r = c.post("/vwap/api/config", json={"real_x_percent": 3})
+        r = c.post("/vwap/api/config", json={})
     check("파일 쓰기 실패 → 500 과 이유(성공으로 답하지 않음)", r.status_code == 500 and r.get_json()["reason"] == "save_failed")
 
     with open(cm.CONFIG_PATH, "w", encoding="utf-8") as fp:
         fp.write("{broken")
-    r = c.post("/vwap/api/config", json={"real_x_percent": 3})
+    r = c.post("/vwap/api/config", json={})
     check("손상된 설정 파일은 기본값으로 덮어쓰지 않음", r.status_code == 500 and raw() == b"{broken", r.status_code)
-    check("설정 조회 응답에 내부 표시(_load_error) 없음", cg.LOAD_ERROR_KEY not in c.get("/vwap/api/config").get_json()["config"])
-
-
-# ---------------------------------------------------------------------------
-def test_start_api():
-    print("\n3. START API")
-    c = client()
-    bots = {"REAL": va.real_bot, **va.virtual_bots}
-
-    def start(mode):
-        return c.post("/vwap/api/control", json={"action": "start", "mode": mode})
-
-    started = []
-    with mock.patch.object(VWAPBot, "start", lambda self: started.append(self.mode) or True):
-        results = []
-        for mode in MODES:
-            h.reset_data_dir()
-            seed(**{f"{mode.lower()}_x_percent": 0})
-            before = raw()
-            r = start(mode)
-            b = r.get_json()
-            results.append(r.status_code == 400 and b["reason"] == "invalid_config" and "손절 비율" in b["message"] and raw() == before)
-        check("범위 밖 설정이면 REAL·가상 1~3 모두 400 + 이유, 스레드·파일 변화 없음", all(results) and not started, (results, started))
-        h.reset_data_dir()
-        seed(virtual_1_x_percent=0)
-        check("다른 봇의 설정이 틀려도 이 봇은 시작됨", start("VIRTUAL_2").status_code == 200 and started == ["VIRTUAL_2"], started)
-
-    h.reset_data_dir()
-    record = {"reason_code": "DAILY_LOSS_STOP", "text": "손실 한도", "at": "2026-12-01 23:00:00"}
-    seed(real_auto_stop=record)
-    seen = []
-    with mock.patch.object(VWAPBot, "start", lambda self: seen.append(file_config()["real_is_running"]) or True):
-        r = start("REAL")
-    check("'가동 중' 저장이 start() 보다 먼저 끝남 + 자동정지 기록 지움", r.status_code == 200 and seen == [True]
-          and file_config()["real_auto_stop"] is None, seen)
-
-    seed(real_auto_stop=record)
-    with mock.patch.object(VWAPBot, "start", lambda self: False):
-        r = start("REAL")
-    f = file_config()
-    check("start() 가 거부하면 저장을 원래대로 되돌림", r.get_json()["status"] == "failed" and f["real_is_running"] is False
-          and f["real_auto_stop"] == record, f.get("real_auto_stop"))
-
-    def boom(self):
-        raise RuntimeError("can't start new thread")
-    with mock.patch.object(VWAPBot, "start", boom):
-        r = start("REAL")
-    f = file_config()
-    check("start() 예외 → 500 + 한글 이유, 저장 되돌림", r.status_code == 500 and "시작하지 못했습니다" in r.get_json()["message"]
-          and f["real_is_running"] is False and f["real_auto_stop"] == record)
-
-    with mock.patch.object(VwapConfigManager, "set_run_state", return_value=False), \
-            mock.patch.object(VWAPBot, "start", lambda self: started.append("X") or True):
-        r = start("REAL")
-    check("'가동 중' 저장 실패 → 시작하지 않고 500", r.status_code == 500 and "X" not in started, r.status_code)
-
-    before = raw()
-    bots["REAL"].running = True
-    try:
-        r = start("REAL")
-    finally:
-        bots["REAL"].running = False
-    check("이미 가동 중이면 파일을 건드리지 않음", r.get_json()["status"] == "failed" and "이미 실행 중" in r.get_json()["message"] and raw() == before)
+    shown = c.get("/vwap/api/config").get_json()["config"]
+    check("설정 조회 응답은 키 세 개와 real_auto_stop 뿐",
+          set(shown) == {"toss_client_id", "toss_client_secret", "toss_account_seq", "real_auto_stop"}, sorted(shown))
 
 
 # ---------------------------------------------------------------------------
@@ -359,33 +285,8 @@ def test_no_last_good():
 
 
 # ---------------------------------------------------------------------------
-def test_win_rate():
-    print("\n6. 상태 API 승률")
-    h.reset_data_dir()
-    seed()
-
-    def rec(side, pnl):
-        return {"trade_id": "t", "timestamp": "2026-10-05 09:00:00", "ticker": "TEST", "side": side, "price": 100.0, "qty": 1,
-                "pnl": pnl, "roi": 0.0}
-    VwapConfigManager.save_trades([rec("BUY", 0.0), rec("SELL", 5.0), rec("BUY", 0.0), rec("STOP_LOSS", -3.0),
-                                   rec("BUY", 0.0), rec("SELL", 1.0), rec("BUY", 0.0)], "REAL")
-    VwapConfigManager.save_trades([rec("BUY", 0.0), rec("SELL", 5.0)], "VIRTUAL_1")
-    VwapConfigManager.save_trades([rec("BUY", 0.0), rec("STOP_LOSS", -5.0)], "VIRTUAL_2")
-    VwapConfigManager.save_trades([rec("BUY", 0.0)], "VIRTUAL_3")
-    with mock.patch.object(va, "TossBroker", h.FakeTossBroker):   # 시세·잔고 조회가 외부로 나가지 않게
-        body = client().get("/vwap/api/status").get_json()
-    m = body["metrics"]
-    pick = lambda d: (d["win_rate"], d["closed_trades"], d["total_trades"])  # noqa: E731
-    check("REAL: 청산 3건 중 2건 이익 = 66.67%, total_trades(체결 7) 의미 유지", pick(m["real"]) == (66.67, 3, 7), pick(m["real"]))
-    text = json.dumps(m)
-    check("가상 합산: 청산 2건 중 1건 = 50%", any(isinstance(v, dict) and v.get("win_rate") == 50.0 and v.get("closed_trades") == 2
-                                          and v.get("total_trades") == 5 for v in m.values()), text[:200])
-    flat = json.dumps(body)
-    check("청산이 없는 봇은 0% (나누기 오류 없음)", '"closed_trades": 0' in flat.replace('":0', '": 0'))
-
-
 def test_unclean_and_status():
-    print("\n6-2. 공백·소문자가 섞인 값, 깨진 값의 상태 API")
+    print("\n6. 공백·소문자가 섞인 값, 깨진 값의 상태")
     cfg = VwapConfigManager.get_default_config()
     cfg.update(real_market="us ", real_interval="1m ", real_ticker=" aapl")
     p = cg.find_problems(cfg, "REAL")
@@ -400,50 +301,26 @@ def test_unclean_and_status():
                   virtual_3_ticker=float("nan"), real_ticker=["x"])
     with open(cm.CONFIG_PATH, "w", encoding="utf-8") as fp:
         json.dump(broken, fp)
-    with mock.patch.object(va, "TossBroker", h.FakeTossBroker):
-        r = client().get("/vwap/api/status")
-    text = r.get_data(as_text=True)
-    check("깨진 값이 있어도 상태 API 200, 응답에 NaN 없음", r.status_code == 200 and "NaN" not in text, (r.status_code, text[:200]))
-    body = r.get_json() or {}
-    reasons = [(body.get("virtual_bots") or {}).get("VIRTUAL_1", {}).get("reason_text", ""),
-               (body.get("real_bot") or {}).get("reason_text", "")]
+    statuses = [VWAPBot("VIRTUAL_1").get_status(), VWAPBot("REAL").get_status()]
+    text = json.dumps(statuses)
+    check("깨진 값이 있어도 봇 상태를 읽음, NaN 없음", "NaN" not in text, text[:200])
+    reasons = [s.get("reason_text", "") for s in statuses]
     check("정지 상태 사유에 설정 값 오류 표시", all("설정 값 오류" in t for t in reasons), reasons)
 
 
-def test_dashboard():
-    print("\n7. 화면")
-    with open(os.path.join(PROJECT_ROOT, "api", "templates", "vwap_dashboard.html"), encoding="utf-8") as f:
-        html = f.read()
-    fields = {"k_percent": "k_percent", "n_percent": "n_percent", "m_percent": "m_percent", "x_percent": "x_percent",
-              "max_daily_loss": "max_daily_loss_limit", "initial_balance": "initial_balance", "adx_th": "adx_threshold",
-              "rsi_th": "rsi_threshold"}
-    wrong = []
-    for form in ("v", "r"):
-        for field, item in fields.items():
-            tag = re.search(rf'<input[^>]*id="cfg_{form}_{field}"[^>]*>', html).group(0)
-            lo, hi = (float(re.search(rf'{a}="([^"]+)"', tag).group(1)) for a in ("min", "max"))
-            if (lo, hi) != tuple(map(float, cg.NUMBER_RULES[item][:2])):
-                wrong.append((form, field, lo, hi))
-    check("입력칸 min/max 가 서버 규칙과 같음", not wrong, wrong)
-    check("0 을 기본값으로 바꾸는 코드 없음(자본금 0 유지)", not re.search(r"(initial_balance|_percent|_limit|_threshold)`?\]? \|\| \d", html))
-    need = ["실제 돈으로 매매합니다", "보유 주식은 자동으로 팔리지 않습니다", "실거래 봇이 지금 가동 중입니다", "sec_current_password",
-            "sec_new_admin_password2", "승률 (청산 횟수)", "CONFIG_INVALID"]
-    check("확인창·비밀번호 칸·승률·사유 코드 문구 존재, 옛 실패 문구 제거", all(s in html for s in need) and "제어 명령 실패" not in html
-          and "(체결수)" not in html, [s for s in need if s not in html])
-
-
+# ---------------------------------------------------------------------------
 def main():
     print("=" * 70)
     print(" VWAP 설정 범위 검사·시작 거부·실행 중 방어·승률(ADR-0018) 검증 (임시 DATA_DIR: %s)" % h.TMP_DIR)
     print("=" * 70)
-    for fn in (test_values, test_save_api, test_start_api, test_running_guard, test_no_last_good, test_win_rate, test_unclean_and_status, test_dashboard):
+    for fn in (test_values, test_save_api, test_running_guard, test_no_last_good, test_unclean_and_status):
         try:
             fn()
         except Exception:
             h.RESULTS.append((fn.__name__ + " (예외)", False))
             print(f"  [FAIL] {fn.__name__} 실행 중 예외")
             traceback.print_exc()
-    print("\n8. 안전")
+    print("\n7. 안전")
     check("네트워크 연결 시도 0회", not NET_ATTEMPTS, NET_ATTEMPTS[:3])
     shutil.rmtree(h.TMP_DIR, ignore_errors=True)
     check("운영 data/ 파일 변경 없음(해시 동일)", h._hash_dir(h.REAL_DATA_DIR) == h.REAL_DATA_HASH_BEFORE)

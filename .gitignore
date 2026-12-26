@@ -63,3 +63,8 @@ backtest/data_cache/
 data/bars/
 data/replay/
 data/replay_cache/
+
+# 매매 계좌·시세 캐시 (맨 앞 / 는 저장소 맨 위의 data/ 만 뜻함. core/trading 은 제외하지 않음)
+/data/*.jsonl*
+/data/trade_accounts/
+/data/trade_cache/

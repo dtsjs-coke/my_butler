@@ -1,13 +1,10 @@
 """
-로그인 전역 슬롯 우대(ADR-0011 P5)와 VWAP API mode 화이트리스트 검증 — 네트워크/Discord/Toss 호출 없음.
+로그인 전역 슬롯 우대(ADR-0011 P5)와 거래기록 mode 화이트리스트 검증 — 네트워크/Discord/Toss 호출 없음.
 
   L1. 전역 제한 중 공격자가 30초 슬롯을 매번 먼저 가져가도, 로그인 성공 이력이 있는 키(신뢰 키)는 바로 검사받아 200
   L2. 신뢰 키 검사는 공용 슬롯을 소비하지 않음(직후 다른 키의 슬롯 판단이 그대로) / 신뢰 키 실패도 전역 카운트에 들어감
   L3. 신뢰 키도 키별 잠금(5회)은 그대로, 잠기면 신뢰 회수 / TTL 만료 / 보관 상한 / reset 초기화
   L4. 신뢰 이력 없는 키는 기존과 같음(전역 제한 중 30초 1회)
-  M1. POST /vwap/api/reset-trades: 허용 모드(REAL, VIRTUAL, VIRTUAL_1~3)만 초기화, 그 밖(경로 조작·빈 값·숫자·SHADOW)은 400,
-      임시 DATA_DIR 밖에 파일이 생기지 않음
-  M2. GET /vwap/api/logs: 허용 모드 밖은 400
   M3. VwapConfigManager 거래기록 함수 심층 방어: 위험한 mode 는 저장/추가 False, 로드 [] (파일 생성 없음)
   M9. 운영 data/ 해시 전후 동일, 외부 네트워크 호출 0건
 
@@ -58,8 +55,6 @@ cm.load_dotenv = lambda *a, **k: False  # 로컬 .env 재로드(실제 Toss 자�
 for _k in ("TOSS_CLIENT_ID", "TOSS_CLIENT_SECRET", "TOSS_ACCOUNT_SEQ", "VWAP_ADMIN_PASSWORD"):
     os.environ.pop(_k, None)
 
-from flask import Flask  # noqa: E402
-import api.vwap_api as va  # noqa: E402
 from api import login_throttle as lt  # noqa: E402
 from core.vwap.config_manager import VwapConfigManager  # noqa: E402
 
@@ -171,51 +166,9 @@ def _raises_type_error():
     return False
 
 
-def _app():
-    app = Flask(__name__)
-    app.register_blueprint(va.vwap_bp, url_prefix="/vwap")
-    return app.test_client()
-
-
-def _files_outside(tmp_data):
-    """임시 DATA_DIR 의 부모 폴더에 생긴 vwap_trades 파일(경로 조작 결과) 목록."""
-    parent = os.path.dirname(tmp_data)
-    return [n for n in os.listdir(parent) if n.startswith("vwap_trades")] + \
-           [n for n in os.listdir(PROJECT_ROOT) if n.startswith("vwap_trades")]
-
-
 def test_mode_whitelist():
-    print("\nM1~M3. mode 화이트리스트")
+    print("\nM3. 거래기록 mode 화이트리스트")
     h.reset_data_dir()
-    c = _app()
-    with mock.patch.object(va.VwapCrypto, "verify_session_token", lambda *a, **k: True):
-        r = c.post("/vwap/api/reset-trades", json={"mode": "REAL"})
-        check("인증 없이(검증 함수만 패치) 경로 확인: REAL → 200", r.status_code == 200, r.status_code)
-        ok_codes = {m: c.post("/vwap/api/reset-trades", json={"mode": m}).status_code
-                    for m in ("VIRTUAL", "virtual_1", "VIRTUAL_2", "VIRTUAL_3")}
-        check("허용 모드(VIRTUAL→VIRTUAL_1, 소문자 포함) 200", set(ok_codes.values()) == {200}, ok_codes)
-        created = sorted(n for n in os.listdir(cm.DATA_DIR) if n.startswith("vwap_trades_"))
-        check("허용 모드만 임시 DATA_DIR 에 파일 생성", created == ["vwap_trades_real.json", "vwap_trades_virtual_1.json",
-                                                         "vwap_trades_virtual_2.json", "vwap_trades_virtual_3.json"], created)
-        bad = ["../../evil", "..\\..\\evil", "REAL/../../x", "VIRTUAL_4", "VIRTUAL_SHADOW", "", " REAL", 5, None, ["REAL"],
-               "REAL\x00", "a" * 300]
-        codes = []
-        for m in bad:
-            r = c.post("/vwap/api/reset-trades", json={"mode": m})
-            codes.append((repr(m)[:20], r.status_code, (r.get_json(silent=True) or {}).get("reason")))
-        check(f"허용 밖 mode {len(bad)}종 → 모두 400 invalid_mode", all(x[1] == 400 and x[2] == "invalid_mode" for x in codes), codes)
-        r = c.post("/vwap/api/reset-trades", data="[1,2]", content_type="application/json")
-        r2 = c.post("/vwap/api/reset-trades", data="not json", content_type="text/plain")
-        check("본문이 dict 가 아니거나 JSON 아님 → 기본값 VIRTUAL_1 로 처리(500 아님)",
-              r.status_code == 200 and r2.status_code == 200, (r.status_code, r2.status_code))
-        check("경로 조작 결과 파일 없음(임시 폴더 상위·프로젝트 루트)", _files_outside(cm.DATA_DIR) == [], _files_outside(cm.DATA_DIR))
-        lc = {m: c.get("/vwap/api/logs", query_string={"mode": m}).status_code
-              for m in ("REAL", "VIRTUAL", "VIRTUAL_SHADOW", "../../x", "VIRTUAL_9")}
-        check("M2 /api/logs: 허용 모드 200, 그 밖 400",
-              lc == {"REAL": 200, "VIRTUAL": 200, "VIRTUAL_SHADOW": 200, "../../x": 400, "VIRTUAL_9": 400}, lc)
-    r = c.post("/vwap/api/reset-trades", json={"mode": "REAL"})
-    check("세션 없으면 여전히 401(인증 경계 회귀 없음)", r.status_code == 401, r.status_code)
-
     before = set(os.listdir(cm.DATA_DIR))
     res = (VwapConfigManager.save_trades([], "../x"), VwapConfigManager.add_trade({}, "a/b"),
            VwapConfigManager.load_trades("..\\y"), VwapConfigManager.save_trades([], 7))
@@ -227,7 +180,7 @@ def test_mode_whitelist():
 
 def main():
     print("=" * 70)
-    print(" 로그인 슬롯 우대(P5) / mode 화이트리스트 검증 — 네트워크 없음")
+    print(" 로그인 슬롯 우대(P5) / 거래기록 mode 화이트리스트 검증 — 네트워크 없음")
     print("=" * 70)
     for fn in (test_throttle_priority, test_mode_whitelist):
         try:

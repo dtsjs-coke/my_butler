@@ -21,6 +21,7 @@ Butler 인증 경계(ADR-0011) 검증 스크립트 — Flask test_client 만 사
 토큰 값은 어떤 경우에도 출력하지 않는다.
 실행: PYTHONUTF8=1 venv312\\Scripts\\python.exe scripts\\test_auth_boundary.py
 """
+import io
 import os
 import re
 import sys
@@ -148,13 +149,19 @@ from core.vwap.crypto import VwapCrypto  # noqa: E402
 from core.vwap.config_manager import VwapConfigManager  # noqa: E402
 
 # flask_app 의 load_dotenv 가 로컬 .env 의 Toss 자격증명을 환경변수로 올린다. VWAP 설정 로드는 환경변수를 우선하므로
-# 그대로 두면 /vwap/api/status 가 실제 Toss 토큰 발급을 시도한다 → 제거해 실거래 API 경로가 꺼지게 한다.
+# 그대로 두면 설정 조회·저장이 이 PC 의 실제 토스 키를 다루게 된다 → 제거한다.
 for _k in ("TOSS_CLIENT_ID", "TOSS_CLIENT_SECRET", "TOSS_ACCOUNT_SEQ", "VWAP_ADMIN_PASSWORD"):
     os.environ.pop(_k, None)
 
 TMP_ROOT = tempfile.mkdtemp(prefix="butler_auth_test_")
 os.makedirs(os.path.join(TMP_ROOT, "data"), exist_ok=True)
 fa.PROJECT_ROOT = TMP_ROOT  # 정산/키워드 그룹 파일을 임시 폴더로
+
+# 홈 요약이 이 PC 의 data/trade_accounts 를 읽지 않도록 임시 폴더의 실행기를 둡니다
+from core.trading import status as trading_status  # noqa: E402
+from core.trading.accounts import AccountStore  # noqa: E402
+from core.trading.paper_runner import PaperHub  # noqa: E402
+trading_status._hub = PaperHub(AccountStore(os.path.join(TMP_ROOT, "trade_accounts")))
 
 PASS = 0
 FAIL = 0
@@ -434,6 +441,12 @@ def test_a7_next():
         check(f"{raw} → 대시보드(200), 리다이렉트 없음", r.status_code == 200, f"{r.status_code} {r.headers.get('Location')}")
     r = anon().get("/vwap/?next=/trains")
     check("미로그인 /vwap/?next=... → 로그인 화면 200", r.status_code == 200 and "password" in r.get_data(as_text=True).lower())
+    r = anon().get("/vwap/legacy")
+    check("미로그인 /vwap/legacy → 302 로그인(next)", r.status_code == 302
+          and r.headers["Location"].endswith("/vwap/?next=/vwap/legacy"), f"{r.status_code} {r.headers.get('Location')}")
+    home, old = c.get("/vwap/").get_data(as_text=True), c.get("/vwap/legacy")
+    check("세션: /vwap/ 는 현황 화면, /vwap/legacy 는 새 실거래 화면으로", "trading/home.js" in home
+          and old.status_code == 302 and old.headers["Location"].endswith("/vwap/real"), f"{old.status_code} {old.headers.get('Location')}")
 
 
 def test_a8_public_api():
@@ -515,7 +528,7 @@ def test_a9_no_token_in_html():
         secrets.append(("로컬 .env 토큰", ENV_FILE_TOKEN))
     print(f"      (비교 대상 {len(secrets)}종 + 과거 코드 기본값(해시): {', '.join(n for n, _ in secrets)} — 값은 출력하지 않음)")
     pages = []
-    for p in PRIVATE_PAGES + PUBLIC_PAGES + ["/vwap/"]:
+    for p in PRIVATE_PAGES + PUBLIC_PAGES + ["/vwap/", "/vwap/real", "/vwap/help"]:
         pages.append(("세션", p, admin().get(p)))
     # 2026-10-08 사용자 결정: / · /trains 가 공개가 됐으므로 미로그인 HTML 도 토큰 0건 검사 대상 (PUBLIC_PAGES 에 포함)
     for p in PUBLIC_PAGES + ["/vwap/"]:
@@ -553,13 +566,17 @@ def test_a10_vwap_login_cookie():
     s.set_cookie("vwap_session", m.group(1) if m else "")
     check("발급된 쿠키로 비공개 페이지 / 200", s.get("/").status_code == 200)
     check("발급된 쿠키로 대시보드 API 200", s.get("/api/system_status").status_code == 200)
-    st = s.get("/vwap/api/status")
-    check("발급된 쿠키로 /vwap/api/status → 401 아님", st.status_code != 401, st.status_code)
-    check("미인증 /vwap/api/status → 401", anon().get("/vwap/api/status").status_code == 401)
-    check("미인증 /vwap/api/shadow/status → 401", anon().get("/vwap/api/shadow/status").status_code == 401)
-    bearer = anon().get("/vwap/api/status", headers={"Authorization": "Bearer " + VwapCrypto.generate_session_token("admin")})
+    st = s.get("/vwap/api/config")
+    check("발급된 쿠키로 /vwap/api/config → 401 아님", st.status_code != 401, st.status_code)
+    check("미인증 /vwap/api/config → 401", anon().get("/vwap/api/config").status_code == 401)
+    check("미인증 /vwap/api/user-guide → 401", anon().get("/vwap/api/user-guide").status_code == 401)
+    gone = ["status", "control", "logs", "events", "backtest", "replay", "replay/latest", "replay/x", "shadow/status",
+            "shadow/compare", "reset-trades"]
+    codes = {p: (s.get("/vwap/api/" + p).status_code, s.post("/vwap/api/" + p, json={}).status_code) for p in gone}
+    check("없앤 옛 API 는 로그인해도 GET·POST 모두 404", all(v == (404, 404) for v in codes.values()), codes)
+    bearer = anon().get("/vwap/api/config", headers={"Authorization": "Bearer " + VwapCrypto.generate_session_token("admin")})
     check("VWAP admin_required 의 Bearer 경로 유지 → 401 아님", bearer.status_code != 401, bearer.status_code)
-    check("API 토큰만으로 /vwap/api/status → 401 (VWAP 은 세션 전용 유지)", anon().get("/vwap/api/status", headers=TOK()).status_code == 401)
+    check("API 토큰만으로 /vwap/api/config → 401 (VWAP 은 세션 전용 유지)", anon().get("/vwap/api/config", headers=TOK()).status_code == 401)
     r = s.post("/vwap/logout")
     sc2 = " ".join(r.headers.getlist("Set-Cookie"))
     check("로그아웃: 쿠키 만료 + 같은 속성(HttpOnly/SameSite/Secure)", r.status_code == 200 and "vwap_session=;" in sc2
@@ -753,6 +770,39 @@ def test_a13_login_throttle():
     finally:
         va.login_throttle = orig
         orig.reset()
+
+
+def test_a17_login_request():
+    print("\nA17. 로그인 요청의 크기 · 모양 · 출처")
+    orig, ip = va.login_throttle, {"Cf-Connecting-IP": "203.0.113.50"}
+    post = lambda path="/vwap/login", client=None, headers=None, **kw: (client or anon()).post(path, headers={**ip, **(headers or {})}, **kw)  # noqa: E731
+    try:
+        _set_stored_hash(VwapCrypto.hash_password("test-pw"))
+        _with_throttle(FakeClock())
+        big = b"[" + b"[]," * 8000 + b"[]]"
+        read = []
+        with mock.patch.object(va.VwapCrypto, "verify_password", side_effect=lambda *a: read.append(a) or (False, False)):
+            r = [post(data=big, content_type="application/json") for _ in range(6)]
+            body = io.BytesIO(big)
+            chunked = post(input_stream=body, content_type="application/json", headers={"Transfer-Encoding": "chunked"}, environ_overrides={"wsgi.input_terminated": True})
+        check("로그인 본문이 크면 413, 비밀번호를 검사하지 않음", {x.status_code for x in r} == {413} and not read and r[0].get_json()["reason"] == "too_large",
+              ([x.status_code for x in r], len(read)))
+        check("길이를 알리지 않으면 16KB 까지만 읽고 401", chunked.status_code == 401 and body.tell() == va.LOGIN_MAX_BODY < len(big), (chunked.status_code, body.tell()))
+        shapes = [dict(data="password=x", content_type="text/plain"), dict(json=["x"]), dict(json={}), dict(json={"password": 1}),
+                  dict(data="{", content_type="application/json"), dict(data=b""), dict(data="[" * 9000, content_type="application/json")]
+        codes = [post(**kw).status_code for kw in shapes]
+        check("비밀번호가 없는 요청은 틀린 비밀번호와 같은 답(401)", codes == [401] * 7, codes)
+        foreign = [post(p, headers={"Sec-Fetch-Site": site}, json={"password": "x"}) for site in ("cross-site", "same-site")
+                   for p in ("/vwap/login", "/vwap/logout")]
+        check("다른 사이트가 보낸 로그인·로그아웃은 403, 쿠키를 지우지 않음", all(x.status_code == 403 and not x.headers.getlist("Set-Cookie") for x in foreign),
+              [(x.status_code, x.headers.getlist("Set-Cookie")) for x in foreign])
+        check("위의 요청들은 시도로 세지 않아, 같은 주소에서 바로 로그인됨", _login("test-pw", ip["Cf-Connecting-IP"]).status_code == 200)
+        r = post("/vwap/api/config", admin(), {"Sec-Fetch-Site": "cross-site"}, json={"toss_client_id": "x", "current_password": "test-pw"})
+        check("다른 사이트가 보낸 설정 저장은 403", r.status_code == 403 and VwapConfigManager.load_config().get("toss_client_id") != "x", r.status_code)
+        r = post(client=anon(), headers={"Sec-Fetch-Site": "same-origin"}, json={"password": "test-pw"})
+        check("우리 화면에서 보낸 로그인은 됨", r.status_code == 200, r.status_code)
+    finally:
+        va.login_throttle = orig
 
 
 def test_a14_password_hash():
@@ -975,7 +1025,7 @@ def test_a16_no_default_password():
         _set_stored_hash("")
 
         # 미설정 상태에서 설정 저장(대시보드) → 기본값 해시가 파일에 기록되지 않음
-        r = admin().post("/vwap/api/config", json={"virtual_1_ticker": "AAPL"})
+        r = admin().post("/vwap/api/config", json={"toss_client_id": ""})
         check("미설정 상태 설정 저장 200, 파일 해시는 여전히 \"\"(기본값 해시 미기록)",
               r.status_code == 200 and _file_hash() == "" and _login(public_default).status_code == 401, (r.status_code, repr(_file_hash())[:12]))
 
@@ -1112,7 +1162,7 @@ def main():
     print("=" * 70)
     tests = [test_a1_fail_closed, test_a2_token, test_a3_session, test_a4_token_only, test_a5_send,
              test_a6_pages, test_a7_next, test_a8_public_api, test_a9_no_token_in_html,
-             test_a10_vwap_login_cookie, test_a11_bind, test_a13_login_throttle, test_a14_password_hash,
+             test_a10_vwap_login_cookie, test_a11_bind, test_a13_login_throttle, test_a17_login_request, test_a14_password_hash,
              test_a15_settlement_hardening, test_a16_no_default_password]
     with _Patches():
         for fn in tests:

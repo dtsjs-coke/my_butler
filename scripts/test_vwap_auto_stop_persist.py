@@ -7,9 +7,8 @@ VWAP 봇 자동정지 영속화(ADR-0016) 검증 스크립트 — 네트워크/�
 검증 항목
   1. REAL 손실 한도 패닉 → real_is_running=False + real_auto_stop 기록, 청산 주문보다 먼저 저장, 다른 키 보존
   2. VIRTUAL_2 손실 한도 패닉 → virtual_2 만 바뀌고 REAL/다른 가상 봇 상태는 그대로
-  3. restore_active_bots — 정상 복구 / 자동정지 기록이 있으면 복구 안 함(플래그가 어긋나도) / 정지 사유 표시
-  4. 패닉 → 서버 재시작(restore) 연계: 다시 켜지지 않음
-  5. POST /api/control START·STOP — 실행 상태 두 키만 저장, START 는 자동정지 기록을 지움
+  3. retire_old_bots — 옛 봇은 켜지 않고, 이미 있던 자동정지 까닭은 그대로 둠
+  4. 패닉 → 서버 재시작 연계: 다시 켜지지 않고 까닭이 남음
   6. POST /api/config — 오래된 설정 사본으로 저장해도 파일의 실행 상태(자동정지)를 덮어쓰지 않음
   7. set_run_state 경계 — 허용 밖 mode / 손상 파일 / 파일 없음 / 동시 쓰기
   8. 섀도우 봇은 운영 설정 파일에 쓰지 않음
@@ -160,69 +159,34 @@ def test_virtual_panic_persists():
           and after.get("real_auto_stop") is None and after.get("virtual_3_auto_stop") is None)
 
 
+def temp_hub():
+    """옛 실거래를 끄면 사건을 적으므로, 운영 data/ 가 아니라 임시 폴더의 실행기를 둡니다."""
+    from core.trading import status
+    from core.trading.accounts import AccountStore
+    from core.trading.paper_runner import PaperHub
+    status._hub = PaperHub(AccountStore(os.path.join(h.TMP_DIR, "trade_accounts")), object(), None)
+
+
 # ---------------------------------------------------------------------------
-# vwap_api 모듈: import 시 restore_active_bots 가 1회 실행되므로 start 를 기록용으로 바꾼 상태에서 불러온다
-# ---------------------------------------------------------------------------
-STARTED = []
-_orig_start, _orig_stop = VWAPBot.start, VWAPBot.stop
-
-
-def _fake_start(self):
-    STARTED.append(self.mode)
-    return True
-
-
-def _fake_stop(self):
-    return True
-
-
 def load_vwap_api():
-    h.reset_data_dir()  # 설정 파일 없음 → import 시 복구 대상 없음
-    VWAPBot.start = _fake_start
-    try:
-        import api.vwap_api as vapi
-    finally:
-        VWAPBot.start = _orig_start
+    h.reset_data_dir()
+    import api.vwap_api as vapi
+    temp_hub()
     return vapi
 
 
-def run_restore(vapi):
-    STARTED.clear()
-    for b in list(vapi.virtual_bots.values()) + [vapi.real_bot]:
-        b.running = False
-        b._stop_note = ""
-    VWAPBot.start = _fake_start
-    try:
-        vapi.restore_active_bots()
-    finally:
-        VWAPBot.start = _orig_start
-    return list(STARTED)
-
-
-def test_restore(vapi):
-    print("\n3. restore_active_bots — 자동정지 기록이 있으면 복구하지 않음")
+def test_retire(vapi):
+    print("\n3. retire_old_bots — 옛 봇은 켜지 않고, 자동정지 까닭은 그대로")
     rec = {"reason_code": "DAILY_LOSS_STOP", "text": "세션 기준자산 대비 손실률 6.00% ≥ 한도 5.00%",
            "at": "2026-11-20 21:37:00"}
-
     h.reset_data_dir()
-    seed_config(real_is_running=True, virtual_1_is_running=True)
-    started = run_restore(vapi)
-    check("a) 기록 없음 + is_running=True → REAL·VIRTUAL_1 정상 복구(기존 동작 유지)",
-          sorted(started) == ["REAL", "VIRTUAL_1"], f"{started}")
-
-    h.reset_data_dir()
-    seed_config(real_is_running=False, real_auto_stop=rec, virtual_3_is_running=True)
-    started = run_restore(vapi)
-    st = vapi.real_bot.get_status()
-    check("b) 자동정지 후(False+기록) → REAL 복구 안 함, VIRTUAL_3 는 복구", started == ["VIRTUAL_3"], f"{started}")
-    check("b) 대시보드 정지 사유에 자동정지 시각·사유 표시",
-          st["reason_code"] == "BOT_STOPPED" and "2026-11-20 21:37:00" in st["reason_text"]
-          and "손실률" in st["reason_text"] and "START" in st["reason_text"], st["reason_text"])
-
-    h.reset_data_dir()
-    seed_config(real_is_running=True, real_auto_stop=rec)
-    started = run_restore(vapi)
-    check("c) 플래그가 어긋남(True+기록) → 안전장치로 REAL 복구 안 함", started == [], f"{started}")
+    seed_config(real_is_running=True, real_auto_stop=rec, virtual_3_is_running=True)
+    vapi.retire_old_bots()
+    cfg = read_file_config()
+    check("플래그가 어긋남(True+기록) → 꺼짐으로 바꾸고 처음 까닭을 남김",
+          cfg.get("real_is_running") is False and cfg.get("real_auto_stop") == rec, f"{cfg.get('real_auto_stop')}")
+    check("켜짐이던 가상 봇 → 꺼짐 + MOVED", cfg.get("virtual_3_is_running") is False
+          and (cfg.get("virtual_3_auto_stop") or {}).get("reason_code") == "MOVED")
 
 
 def test_panic_then_restart(vapi):
@@ -230,11 +194,10 @@ def test_panic_then_restart(vapi):
     h.reset_data_dir()
     seed_config(real_is_running=True)
     run_real_panic(make_config("real", initial_balance=1000.0, max_daily_loss_limit=5.0, x_percent=20.0))
-    started = run_restore(vapi)
-    check("REAL 패닉 후 restore_active_bots → REAL 이 다시 켜지지 않음 (버그 재현 시나리오)", "REAL" not in started,
-          f"{started}")
-    check("재시작 후 정지 사유가 '자동 정지됨(...)' 으로 표시", vapi.real_bot._stop_note.startswith("자동 정지됨("),
-          vapi.real_bot._stop_note[:40])
+    before = open(cm.CONFIG_PATH, "rb").read()
+    vapi.retire_old_bots()
+    check("REAL 패닉 뒤 재시작 → 이미 꺼져 있어 파일 그대로(패닉 까닭 유지)", open(cm.CONFIG_PATH, "rb").read() == before
+          and read_file_config()["real_auto_stop"]["reason_code"] == "DAILY_LOSS_STOP")
 
 
 def _client(vapi):
@@ -247,31 +210,6 @@ def _client(vapi):
     return cli
 
 
-def test_control_api(vapi):
-    print("\n5. POST /api/control START·STOP")
-    rec = {"reason_code": "DAILY_LOSS_STOP", "text": "x", "at": "2026-11-20 21:37:00"}
-    h.reset_data_dir()
-    seed_config(real_is_running=False, real_auto_stop=rec, real_ticker="KEEP", virtual_2_is_running=True)
-    before = read_file_config()
-    cli = _client(vapi)
-    VWAPBot.start, VWAPBot.stop = _fake_start, _fake_stop
-    try:
-        r1 = cli.post("/vwap/api/control", json={"action": "start", "mode": "REAL"})
-        a1 = read_file_config()
-        r2 = cli.post("/vwap/api/control", json={"action": "stop", "mode": "REAL"})
-        a2 = read_file_config()
-    finally:
-        VWAPBot.start, VWAPBot.stop = _orig_start, _orig_stop
-    check("START 200 → real_is_running=True, 자동정지 기록 삭제",
-          r1.status_code == 200 and a1.get("real_is_running") is True and a1.get("real_auto_stop") is None,
-          f"{r1.status_code} {a1.get('real_is_running')} {a1.get('real_auto_stop')}")
-    changed = sorted(k for k in set(before) | set(a1) if before.get(k) != a1.get(k))
-    check("START 는 실행 상태 두 키만 바꿈(다른 설정·다른 봇 보존)",
-          changed == ["real_auto_stop", "real_is_running"] and a1.get("virtual_2_is_running") is True, f"{changed}")
-    check("STOP 200 → real_is_running=False, 기록 없음",
-          r2.status_code == 200 and a2.get("real_is_running") is False and a2.get("real_auto_stop") is None)
-
-
 def test_config_save_preserves_run_state(vapi):
     print("\n6. POST /api/config — 오래된 설정 사본이 자동정지를 덮어쓰지 않음")
     rec = {"reason_code": "DAILY_LOSS_STOP", "text": "x", "at": "2026-11-20 21:37:00"}
@@ -279,16 +217,16 @@ def test_config_save_preserves_run_state(vapi):
     seed_config(real_is_running=False, real_auto_stop=rec)
     # 경쟁 상황 재현: 설정 저장 요청이 load_config 로 읽은 사본은 패닉 '이전' 상태(가동 중)
     stale = VwapConfigManager.get_default_config()
-    stale.update({"real_is_running": True, "real_auto_stop": None, "admin_password_hash": "x"})
+    stale.update({"real_is_running": True, "real_auto_stop": None, "admin_password_hash": "x", "real_n_percent": 2.5})
     cli = _client(vapi)
     orig_load = VwapConfigManager.load_config
     VwapConfigManager.load_config = classmethod(lambda cls: dict(stale))
     try:
-        r = cli.post("/vwap/api/config", json={"real_n_percent": 2.5})
+        r = cli.post("/vwap/api/config", json={"toss_client_id": ""})
     finally:
         VwapConfigManager.load_config = orig_load
     after = read_file_config()
-    check("설정 저장 200 + 변경한 설정(real_n_percent=2.5) 반영",
+    check("설정 저장 200 + 읽은 사본의 내용(real_n_percent=2.5)이 저장됨",
           r.status_code == 200 and after.get("real_n_percent") == 2.5, f"{r.status_code} {r.get_json()}")
     check("파일의 real_is_running=False·자동정지 기록 유지(사본의 True 로 덮어쓰지 않음)",
           after.get("real_is_running") is False and after.get("real_auto_stop") == rec,
@@ -396,7 +334,7 @@ def main():
             traceback.print_exc()
     try:
         vapi = load_vwap_api()
-        for fn in [test_restore, test_panic_then_restart, test_control_api, test_config_save_preserves_run_state]:
+        for fn in [test_retire, test_panic_then_restart, test_config_save_preserves_run_state]:
             try:
                 fn(vapi)
             except Exception:

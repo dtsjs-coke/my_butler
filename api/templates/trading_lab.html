@@ -1,0 +1,493 @@
+{% extends "base.html" %}
+
+{% block title %}백테스트 · Butler{% endblock %}
+{% block page_title %}백테스트{% endblock %}
+
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static', filename='trading/trading.css') }}">
+<style>
+    .lab-tabs { display: flex; gap: 4px; margin: 14px 0 16px; }
+    .lab-tabs button { flex: 1 1 0; max-width: 160px; min-height: 44px; border-radius: 10px; border: 1px solid var(--tr-border); }
+    .lab-tabs button[aria-selected="true"] { background: var(--tr-fg); border-color: var(--tr-fg); color: var(--tr-surface); font-weight: 700; }
+
+    .lab-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-items: start; }
+    .lab-cols > * { min-width: 0; }
+    @media (min-width: 1180px) { .lab-cols { grid-template-columns: 340px minmax(0, 1fr); gap: 24px; } }   /* lab.js 의 narrow 와 같은 값 */
+    @media (min-width: 1360px) { .lab-cols { grid-template-columns: 360px minmax(0, 1fr); } }
+
+    .lab-form, .lab-stack { display: flex; flex-direction: column; gap: 16px; }
+    .lab-label { display: block; font-weight: 700; margin-bottom: 6px; }
+    .lab-inline { display: flex; align-items: center; gap: 8px; }
+    .lab-inline > .tr-input { flex: 1; }
+    .lab-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .lab-more { display: flex; flex-direction: column; gap: 12px; padding-top: 4px; }
+    .lab-warn { color: var(--tr-up); font-weight: 700; }
+    .lab-sentence { min-height: 44px; margin-bottom: 8px; font-size: 15px; font-weight: 700; line-height: 22px; }
+    .lab-condition { margin: 6px 0 12px; font-weight: 700; line-height: 22px; }
+    .lab-form .tr-seg + .tr-small, .lab-form .tr-select + .tr-small, .lab-form [data-path] + .tr-small { margin-top: 4px; }
+    .lab-submit { width: 100%; }
+
+    .lab-item { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--tr-border); }
+    .lab-item-name { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+    .lab-weight { width: 72px !important; text-align: right; }
+
+    .lab-rule { line-height: 48px; padding: 6px 0; border-bottom: 1px solid var(--tr-border); }
+    .lab-rule .tr-input { display: inline-block; width: 76px; text-align: right; }
+    .lab-rule .tr-select { vertical-align: middle; }
+    .lab-rule .tr-field-error { line-height: 19px; }
+
+    .lab-date-label { margin: 12px 0 6px; }
+    .lab-stepper { display: flex; gap: 6px; }
+    .lab-stepper .tr-btn { flex: none; padding: 0 10px; font-size: 13px; }
+    .lab-stepper .tr-input { flex: 1; }
+    .lab-note-line { min-height: 20px; margin-top: 4px; }
+    .lab-reason { margin-top: 8px; border: 1px solid var(--tr-border); border-radius: 10px; padding: 10px 12px; max-height: 220px; overflow-y: auto; }
+    .lab-reason-item + .lab-reason-item { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--tr-border); }
+    .lab-action-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--tr-border); }
+
+    .lab-headline { font-size: 18px; font-weight: 700; line-height: 27px; margin: 0 0 12px; font-variant-numeric: tabular-nums; }
+    .lab-headline.is-small { font-size: 15px; line-height: 23px; margin-bottom: 6px; }
+    .lab-compare { margin-bottom: 10px; }
+    .lab-compare td { white-space: nowrap; }                                                             /* 금액이 중간에서 끊기지 않게 */
+    .lab-section { border-top: 1px solid var(--tr-border); margin-top: 18px; padding-top: 14px; }
+    .lab-section h3 { font-size: 16px; font-weight: 700; margin-bottom: 8px; }
+    .lab-saved-title { font-size: 18px; font-weight: 700; line-height: 26px; margin: 12px 0 2px; }
+    .lab-saved-result { margin-top: 20px; }
+    .lab-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 14px; font-variant-numeric: tabular-nums; margin: 10px 0 0; }
+    .lab-facts dd { margin: 0; text-align: right; }
+    .lab-notes { list-style: disc; padding-left: 20px; color: var(--tr-muted); font-size: 13px; line-height: 20px; }
+    .lab-rows > li { border-bottom: 1px solid var(--tr-border); }
+    .lab-line { display: flex; flex-direction: column; padding: 8px 0; }
+    .lab-row-button { display: flex; flex-direction: column; align-items: flex-start; width: 100%; min-height: 56px; padding: 8px 4px; text-align: left; }
+    .lab-row-button:hover { background: var(--tr-grid); }
+    .lab-row-title { font-weight: 700; }
+    .lab-row-headline { margin-top: 2px; font-size: 13px; }
+    .lab-save-form { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; }
+    .lab-save-form .tr-field { flex: 1; min-width: 0; }
+    .lab-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 16px; }
+    .lab-empty { color: var(--tr-muted); padding: 24px 0; }
+
+    @media (max-width: 420px) { .lab-tabs button { font-size: 13px; } }
+
+    .lab-run { position: sticky; bottom: 0; z-index: 10; background: var(--tr-surface); border-top: 1px solid var(--tr-border); padding: 8px 0; }
+    .lab-run .lab-sentence { min-height: 0; margin-bottom: 4px; font-size: 13px; line-height: 19px; max-height: 76px; overflow-y: auto; }
+    .lab-run .tr-banner { margin: 6px 0 0; }
+    main:has(#panel-method:not([hidden])) { scroll-padding-bottom: 190px; }
+    .lab-progress { border: 1px solid var(--tr-border); border-radius: 10px; padding: 12px; margin-bottom: 16px; }
+    .lab-progress progress { appearance: none; -webkit-appearance: none; display: block; width: 100%; height: 12px; border: 0; border-radius: 6px; overflow: hidden; background: var(--tr-grid); }
+    .lab-progress progress::-webkit-progress-bar { background: var(--tr-grid); }
+    .lab-progress progress::-webkit-progress-value { background: var(--tr-line1); }
+    .lab-progress progress::-moz-progress-bar { background: var(--tr-line1); }
+    .lab-progress-line { display: flex; justify-content: space-between; gap: 10px; min-height: 40px; margin: 6px 0; font-variant-numeric: tabular-nums; }
+    #mt-period button { flex: 1 0 22%; }
+    .lab-trade-detail { padding: 0 4px 10px; display: flex; flex-direction: column; gap: 4px; }
+    .lab-saved-row { display: flex; align-items: flex-start; }
+    .lab-saved-row > .lab-row-button { flex: 1; min-width: 0; }
+    .lab-pick { flex: none; display: flex; align-items: center; justify-content: center; width: 44px; min-height: 56px; }
+    label.lab-pick { cursor: pointer; }
+    .lab-pick input { width: 22px; height: 22px; }
+    .lab-overlay-bar { position: sticky; bottom: 0; z-index: 10; display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--tr-surface); border-top: 1px solid var(--tr-border); padding: 8px 0; }
+    .lab-overlay-bar .tr-btn { flex: none; }
+    .lab-overlay-output:not(:empty) { margin-bottom: 20px; }
+    .lab-overlay { table-layout: fixed; margin-top: 12px; font-size: 12px; }
+    .lab-overlay th, .lab-overlay td { padding: 6px 2px; }
+
+    .lab-grid { border-collapse: separate; border-spacing: 2px; font-size: 12px; font-variant-numeric: tabular-nums; width: 100%; }
+    .lab-grid th { min-width: 36px; padding: 4px 2px; font-weight: 700; }
+    .lab-cell { display: flex; align-items: center; justify-content: center; width: 100%; min-width: 44px; min-height: 44px; border: 2px solid transparent; border-radius: 6px; color: var(--tr-fg); }
+    .lab-cell.is-now { border-color: var(--tr-fg); font-weight: 700; }
+</style>
+
+<div class="tr-root">
+    <div id="lab-subnav"></div>
+    <p class="tr-small">지난 시세로 '이렇게 했으면 어땠을까'를 계산합니다. 지난 결과가 앞으로도 이어진다는 뜻은 아닙니다.</p>
+
+    <div class="lab-tabs" role="tablist" aria-label="백테스트 종류">
+        <button type="button" role="tab" id="tab-dca" aria-controls="panel-dca" aria-selected="true">정기 매수</button>
+        <button type="button" role="tab" id="tab-swing" aria-controls="panel-swing" aria-selected="false" tabindex="-1">사팔사팔</button>
+        <button type="button" role="tab" id="tab-method" aria-controls="panel-method" aria-selected="false" tabindex="-1">기법 시험</button>
+        <button type="button" role="tab" id="tab-saved" aria-controls="panel-saved" aria-selected="false" tabindex="-1">저장한 결과</button>
+    </div>
+
+    <!-- ================= 정기 매수 ================= -->
+    <div id="panel-dca" role="tabpanel" aria-labelledby="tab-dca">
+        <div class="lab-cols">
+            <form id="dca-form" class="lab-form" novalidate>
+                <div data-error-top></div>
+
+                <div>
+                    <span class="lab-label">살 종목</span>
+                    <div class="tr-seg" id="dca-market" data-value="US" role="group" aria-label="시장">
+                        <button type="button" data-v="US">미국</button><button type="button" data-v="KR">국내</button>
+                    </div>
+                    <div id="dca-picker" class="mt-2"></div>
+                    <p id="dca-add-note" class="tr-small" role="status"></p>
+                    <div data-path="items prices">
+                        <ul id="dca-items"></ul>
+                        <div class="lab-inline mt-2">
+                            <p id="dca-total" class="tr-small" style="flex:1" aria-live="polite"></p>
+                            <button type="button" id="dca-split" class="tr-btn">똑같이 나누기</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div>
+                    <label class="lab-label" for="dca-amount">한 번에 넣을 돈</label>
+                    <div data-path="amount"><input id="dca-amount" class="tr-input" type="text" enterkeyhint="go" autocomplete="off"></div>
+                    <div data-path="currency fx" class="mt-2">
+                        <div class="tr-seg" id="dca-currency" data-value="KRW" role="group" aria-label="통화">
+                            <button type="button" data-v="KRW">원</button><button type="button" data-v="USD">달러</button>
+                        </div>
+                        <p id="dca-currency-note" class="tr-small" hidden>국내 종목이 있어 원화로만 계산합니다.</p>
+                    </div>
+                </div>
+
+                <div>
+                    <span class="lab-label">언제 살까</span>
+                    <div data-path="schedule">
+                        <div class="tr-seg" id="dca-schedule" data-value="monthly" role="group" aria-label="사는 주기">
+                            <button type="button" data-v="daily">매일</button><button type="button" data-v="weekly">매주</button><button type="button" data-v="monthly">매달</button>
+                        </div>
+                    </div>
+                    <div id="dca-weekday-field" data-path="weekday" class="mt-2" hidden>
+                        <select id="dca-weekday" class="tr-select" aria-label="요일">
+                            <option value="0">월요일</option><option value="1">화요일</option><option value="2">수요일</option><option value="3">목요일</option><option value="4">금요일</option>
+                        </select>
+                    </div>
+                    <div id="dca-monthday-field" data-path="monthday" class="mt-2">
+                        <select id="dca-monthday" class="tr-select" aria-label="매달 며칠"></select>
+                        <p class="tr-small">그 날이 없는 달은 말일, 쉬는 날이면 다음 거래일에 삽니다.</p>
+                    </div>
+                </div>
+
+                <div>
+                    <span class="lab-label">기간</span>
+                    <div data-path="period start end">
+                        <div class="tr-seg" id="dca-period" data-value="5y" role="group" aria-label="기간">
+                            <button type="button" data-v="1y">1년</button><button type="button" data-v="3y">3년</button><button type="button" data-v="5y">5년</button><button type="button" data-v="10y">10년</button><button type="button" data-v="custom">직접</button>
+                        </div>
+                    </div>
+                    <div id="dca-custom" class="lab-pair mt-2" hidden>
+                        <label data-path="start"><span class="tr-small">시작일</span><input id="dca-start" class="tr-input" type="date"></label>
+                        <label data-path="end"><span class="tr-small">마지막 날</span><input id="dca-end" class="tr-input" type="date"></label>
+                    </div>
+                    <p class="tr-small">최대 30년까지 계산합니다.</p>
+                </div>
+
+                <details class="tr-details">
+                    <summary>더 정하기</summary>
+                    <div class="lab-more">
+                        <label class="tr-check" data-path="fractional"><input type="checkbox" id="dca-fractional">소수점으로 사기</label>
+                        <label class="tr-check" data-path="reinvest_dividends"><input type="checkbox" id="dca-reinvest">배당으로 다시 사기</label>
+                        <div class="lab-pair">
+                            <label data-path="fee_buy_pct"><span class="tr-small">살 때 수수료 (%, 0~2)</span><input id="dca-fee-buy" class="tr-input" type="text" inputmode="decimal" placeholder="기본값"></label>
+                            <label data-path="fee_sell_pct"><span class="tr-small">팔 때 수수료 (%, 0~2)</span><input id="dca-fee-sell" class="tr-input" type="text" inputmode="decimal" placeholder="기본값"></label>
+                        </div>
+                        <p id="dca-fee-help" class="tr-small">비워 두면 시장마다 기본값을 씁니다. 내 계좌와 다를 수 있습니다.</p>
+                        <label id="dca-fx-field" data-path="fx_fee_pct"><span class="tr-small">환전 비용 (%, 0~5)</span><input id="dca-fx-fee" class="tr-input" type="text" inputmode="decimal"></label>
+                        <div data-path="dividend_tax_pct">
+                            <div class="lab-pair">
+                                <label data-path="dividend_tax_pct.US"><span class="tr-small">미국 배당 세율 (%)</span><input id="dca-tax-us" class="tr-input" type="text" inputmode="decimal" placeholder="기본 15"></label>
+                                <label data-path="dividend_tax_pct.KR"><span class="tr-small">국내 배당 세율 (%)</span><input id="dca-tax-kr" class="tr-input" type="text" inputmode="decimal" placeholder="기본 15.4"></label>
+                            </div>
+                        </div>
+                    </div>
+                </details>
+
+                <div>
+                    <p id="dca-sentence" class="lab-sentence"></p>
+                    <button type="submit" id="dca-submit" class="tr-btn tr-primary lab-submit">계산하기</button>
+                    <p id="dca-status" class="tr-small" role="status" aria-live="polite"></p>
+                    <div id="dca-banner" class="tr-banner" role="alert" hidden></div>
+                </div>
+            </form>
+
+            <section aria-label="정기 매수 결과">
+                <p id="dca-empty" class="lab-empty">계산하기를 누르면 여기에 결과가 나옵니다.</p>
+                <div id="dca-result-wrap" class="lab-result" hidden>
+                    <div id="dca-stale" class="tr-banner" hidden>
+                        <p>조건을 바꿨습니다. 아래는 바꾸기 전의 결과입니다.</p>
+                        <button type="button" id="dca-again" class="tr-btn">다시 계산하기</button>
+                    </div>
+                    <div id="dca-result"></div>
+                </div>
+            </section>
+        </div>
+    </div>
+
+    <!-- ================= 사팔사팔 ================= -->
+    <div id="panel-swing" role="tabpanel" aria-labelledby="tab-swing" hidden>
+        <div id="sw-panel-root" class="lab-cols">
+            <div id="sw-left" class="lab-stack">
+                <div id="sw-top" class="lab-stack">
+                    <div data-path="symbol market">
+                        <span class="lab-label">종목: <span id="sw-symbol-name"></span></span>
+                        <div class="tr-seg" id="sw-market" data-value="US" role="group" aria-label="시장">
+                            <button type="button" data-v="US">미국</button><button type="button" data-v="KR">국내</button>
+                        </div>
+                        <div id="sw-picker" class="mt-2"></div>
+                    </div>
+                    <div>
+                        <span class="lab-label">차트 기간</span>
+                        <div data-path="range end">
+                            <div class="tr-seg" id="sw-range" data-value="1y" role="group" aria-label="차트 기간">
+                                <button type="button" data-v="6m">6개월</button><button type="button" data-v="1y">1년</button><button type="button" data-v="3y">3년</button><button type="button" data-v="5y">5년</button><button type="button" data-v="custom">직접</button>
+                            </div>
+                        </div>
+                        <div id="sw-custom" class="mt-2" hidden>
+                            <div class="lab-pair">
+                                <label><span class="tr-small">차트 첫날</span><input id="sw-from" class="tr-input" type="date"></label>
+                                <label><span class="tr-small">마지막 날</span><input id="sw-to" class="tr-input" type="date"></label>
+                            </div>
+                            <button type="button" id="sw-draw" class="tr-btn mt-2">차트 그리기</button>
+                        </div>
+                    </div>
+                </div>
+
+                <form id="sw-form" class="lab-form" novalidate>
+                    <div data-error-top></div>
+
+                    <div>
+                        <span class="lab-label">고르는 방식</span>
+                        <div class="tr-seg" id="sw-mode" data-value="rules" role="group" aria-label="고르는 방식">
+                            <button type="button" data-v="rules">규칙대로 사고팔기</button><button type="button" data-v="manual">직접 날짜 찍기</button>
+                        </div>
+                    </div>
+
+                    <div id="sw-entry" class="lab-stack">
+                        <div>
+                            <span class="lab-label">산 가격</span>
+                            <div class="tr-seg" id="sw-price-mode" data-value="close" role="group" aria-label="산 가격">
+                                <button type="button" data-v="close" id="sw-close-label">그날 마지막 값</button><button type="button" data-v="manual">직접 적기</button>
+                            </div>
+                            <div id="sw-price-field" data-path="entry_price" class="mt-2" hidden>
+                                <input id="sw-price" class="tr-input" type="text" inputmode="decimal" aria-label="산 가격">
+                                <p id="sw-price-range" class="tr-small lab-note-line" aria-live="polite"></p>
+                            </div>
+                        </div>
+                        <div>
+                            <span class="lab-label">얼마나 살까</span>
+                            <div class="tr-seg" id="sw-size-mode" data-value="amount" role="group" aria-label="금액 또는 수량">
+                                <button type="button" data-v="amount">금액</button><button type="button" data-v="qty">수량</button>
+                            </div>
+                            <div id="sw-amount-field" data-path="amount" class="mt-2"><div class="lab-inline"><input id="sw-amount" class="tr-input" type="text" aria-label="처음 살 금액" autocomplete="off"><span id="sw-amount-unit">달러</span></div></div>
+                            <div id="sw-qty-field" data-path="qty" class="mt-2" hidden><input id="sw-qty" class="tr-input" type="text" inputmode="decimal" aria-label="처음 살 수량(주)" placeholder="몇 주"></div>
+                        </div>
+                    </div>
+
+                    <div id="sw-manual-cash" data-path="amount" hidden>
+                        <label class="lab-label" for="sw-cash">처음 가진 돈</label>
+                        <div class="lab-inline"><input id="sw-cash" class="tr-input" type="text" autocomplete="off"><span id="sw-cash-unit">달러</span></div>
+                    </div>
+
+                    <div id="sw-rules">
+                        <span class="lab-label">사고파는 규칙</span>
+                        <div class="lab-rule" data-path="sell_up_pct sell_ratio_pct">
+                            산 가격보다 <input id="sw-up" class="tr-input" type="text" inputmode="decimal" aria-label="오르면 팔 폭(%, 0.5~100)">% 오르면
+                            <select id="sw-ratio" class="tr-select" aria-label="한 번에 팔 비율"><option value="25">25%</option><option value="50">50%</option><option value="75">75%</option><option value="100">전부</option></select> 판다
+                        </div>
+                        <div class="lab-rule" data-path="buy_down_pct">
+                            판 가격보다 <input id="sw-down" class="tr-input" type="text" inputmode="decimal" aria-label="내리면 다시 살 폭(%, 0.5~50)">% 내리면 다시 산다
+                        </div>
+                        <div class="lab-rule" data-path="runaway runaway_value">
+                            못 샀는데 오르면
+                            <select id="sw-runaway" class="tr-select" aria-label="못 사고 오를 때"><option value="wait">내릴 때까지 기다린다</option><option value="days">며칠 뒤 산다</option><option value="above_pct">더 오르면 따라 산다</option></select>
+                            <span id="sw-runaway-days-box" hidden><input id="sw-runaway-days" class="tr-input" type="text" inputmode="numeric" aria-label="기다릴 거래일(1~250)">거래일 뒤 산다</span>
+                            <span id="sw-runaway-pct-box" hidden><input id="sw-runaway-pct" class="tr-input" type="text" inputmode="decimal" aria-label="따라 살 폭(%, 1~100)">% 오르면 따라 산다</span>
+                        </div>
+                        <div class="lab-rule" data-path="stop_loss_pct after_stop">
+                            <select id="sw-stop-mode" class="tr-select" aria-label="손절"><option value="none">손절하지 않는다</option><option value="pct">손절한다</option></select>
+                            <span id="sw-stop-box" hidden>
+                                <input id="sw-stop" class="tr-input" type="text" inputmode="decimal" aria-label="손절 폭(%, 0.1~90)">% 내리면 판다. 그 뒤
+                                <select id="sw-after-stop" class="tr-select" aria-label="손절한 뒤"><option value="end">끝낸다</option><option value="rebuy">다시 기회를 본다</option></select>
+                            </span>
+                        </div>
+                        <p class="tr-small">오르면 0.5~100%, 내리면 0.5~50%, 기다릴 날 1~250, 따라 살 폭 1~100%, 손절 0.1~90%.</p>
+                    </div>
+
+                    <details class="tr-details">
+                        <summary>더 정하기</summary>
+                        <div class="lab-more">
+                            <div data-path="bar">
+                                <span class="tr-small">봉 길이</span>
+                                <div class="tr-seg" id="sw-bar" data-value="1d" role="group" aria-label="봉 길이">
+                                    <button type="button" data-v="1d">하루 봉</button><button type="button" data-v="5m">5분봉</button>
+                                </div>
+                                <p id="sw-bar-note" class="tr-small" hidden>5분봉은 하루 안의 순서까지 따집니다. 최근 60거래일까지만 계산할 수 있으니 들어간 날을 그 안에서 고르세요.</p>
+                            </div>
+                            <label class="tr-check" data-path="fractional"><input type="checkbox" id="sw-fractional">소수점으로 사기</label>
+                            <label class="tr-check" data-path="reinvest_dividends"><input type="checkbox" id="sw-reinvest">배당으로 다시 사기</label>
+                            <label data-path="dividend_tax_pct"><span class="tr-small">배당 세율 (%, 0~50)</span><input id="sw-tax" class="tr-input" type="text" inputmode="decimal" placeholder="기본값"></label>
+                            <div class="lab-pair" data-path="cost">
+                                <label data-path="cost.fee_buy_pct"><span class="tr-small">살 때 수수료 (%)</span><input id="sw-cost-fee-buy" class="tr-input" type="text" inputmode="decimal" placeholder="기본값"></label>
+                                <label data-path="cost.fee_sell_pct"><span class="tr-small">팔 때 수수료 (%)</span><input id="sw-cost-fee-sell" class="tr-input" type="text" inputmode="decimal" placeholder="기본값"></label>
+                                <label data-path="cost.tax_sell_pct"><span class="tr-small">팔 때 세금 (%)</span><input id="sw-cost-tax" class="tr-input" type="text" inputmode="decimal" placeholder="기본값"></label>
+                                <label data-path="cost.slippage_side_pct"><span class="tr-small">체결 오차 (%)</span><input id="sw-cost-slip" class="tr-input" type="text" inputmode="decimal" placeholder="기본값"></label>
+                                <label data-path="cost.limit_fill_buffer_pct"><span class="tr-small">지정가를 이만큼 지나야 체결 (%)</span><input id="sw-cost-buffer" class="tr-input" type="text" inputmode="decimal" placeholder="기본값"></label>
+                            </div>
+                            <p class="tr-small">비워 두면 시장마다 기본값을 씁니다. 수수료와 세금은 내 계좌와 다를 수 있습니다.</p>
+                        </div>
+                    </details>
+
+                    <div>
+                        <p id="sw-sentence" class="lab-sentence"></p>
+                        <button type="submit" id="sw-submit" class="tr-btn tr-primary lab-submit">계산하기</button>
+                        <p id="sw-status" class="tr-small" role="status" aria-live="polite"></p>
+                        <div id="sw-banner" class="tr-banner" role="alert" hidden></div>
+                    </div>
+                </form>
+            </div>
+
+            <div id="sw-right" class="lab-stack">
+                <!-- 넓은 화면에서는 오른쪽 맨 위, 좁은 화면에서는 조건 사이(lab-swing.js 가 옮깁니다) -->
+                <section id="sw-chartblock" aria-label="가격 차트">
+                    <p id="sw-pick-help" class="tr-small"></p>
+                    <div id="sw-chart"></div>
+                    <div id="sw-chart-message" class="tr-small" role="status"></div>
+                    <div id="sw-reason" class="lab-reason" aria-live="polite" hidden></div>
+                    <div data-path="start">
+                        <label id="sw-date-label" class="lab-label lab-date-label" for="sw-date">산 날</label>
+                        <div class="lab-stepper">
+                            <button type="button" id="sw-prev" class="tr-btn" aria-label="하루 전">◀ 하루 전</button>
+                            <input id="sw-date" class="tr-input" type="date" form="sw-form">
+                            <button type="button" id="sw-next" class="tr-btn" aria-label="다음 날">다음 날 ▶</button>
+                        </div>
+                        <p id="sw-date-note" class="tr-small lab-note-line" role="status"></p>
+                    </div>
+                    <div id="sw-manual" data-path="actions" hidden>
+                        <div class="lab-pair">
+                            <label><span class="tr-small">비율</span>
+                                <select id="sw-action-ratio" class="tr-select" style="width:100%"><option value="25">25%</option><option value="50">50%</option><option value="75">75%</option><option value="100" selected>전부</option></select></label>
+                            <label><span class="tr-small">가격 (비우면 마지막 값)</span><input id="sw-action-price" class="tr-input" type="text" inputmode="decimal"></label>
+                        </div>
+                        <div class="lab-pair mt-2">
+                            <button type="button" id="sw-buy" class="tr-btn">이날 사기</button>
+                            <button type="button" id="sw-sell" class="tr-btn">이날 팔기</button>
+                        </div>
+                        <p id="sw-action-note" class="tr-small lab-note-line" role="status"></p>
+                        <ul id="sw-actions"></ul>
+                    </div>
+                </section>
+
+                <section aria-label="사팔사팔 결과">
+                    <p id="sw-empty" class="lab-empty">계산하기를 누르면 여기에 결과가 나오고, 차트에 산 곳과 판 곳이 표시됩니다.</p>
+                    <div id="sw-result-wrap" class="lab-result" hidden>
+                        <div id="sw-stale" class="tr-banner" hidden>
+                            <p>조건을 바꿨습니다. 아래는 바꾸기 전의 결과입니다.</p>
+                            <button type="button" id="sw-again" class="tr-btn">다시 계산하기</button>
+                        </div>
+                        <div id="sw-result">
+                            <section id="sw-grid-area" class="lab-section">
+                                <button type="button" id="sw-grid-submit" class="tr-btn">다른 간격도 한꺼번에 보기</button>
+                                <details class="tr-details">
+                                    <summary>간격 바꾸기</summary>
+                                    <div class="lab-pair">
+                                        <label data-path="ups"><span class="tr-small">팔 폭 (%, 7개까지)</span><input id="sw-ups" class="tr-input" type="text"></label>
+                                        <label data-path="downs"><span class="tr-small">다시 살 폭 (%, 7개까지)</span><input id="sw-downs" class="tr-input" type="text"></label>
+                                    </div>
+                                    <p class="tr-small">쉼표로 나눠 적습니다.</p>
+                                </details>
+                                <p id="sw-grid-status" class="tr-small" role="status" aria-live="polite"></p>
+                                <div id="sw-grid-banner" class="tr-banner" role="alert" hidden></div>
+                                <div id="sw-grid-result"></div>
+                            </section>
+                        </div>
+                    </div>
+                </section>
+            </div>
+        </div>
+    </div>
+
+    <!-- ================= 기법 시험 ================= -->
+    <div id="panel-method" role="tabpanel" aria-labelledby="tab-method" hidden>
+        <p class="tr-small">종목과 기법을 켜 두고 봇에게 맡겼다면 지난 기간에 어땠을지 계산합니다.</p>
+        <div class="lab-cols mt-3">
+            <form id="mt-form" class="lab-form" novalidate>
+                <div data-error-top></div>
+
+                <div>
+                    <span class="lab-label">종목</span>
+                    <div class="tr-seg" id="mt-market" data-value="US" role="group" aria-label="시장">
+                        <button type="button" data-v="US">미국</button><button type="button" data-v="KR">국내</button>
+                    </div>
+                    <div id="mt-picker" class="mt-2"></div>
+                    <p id="mt-add-note" class="tr-small" role="status"></p>
+                    <div data-path="symbols config.symbols"><ul id="mt-symbols"></ul></div>
+                    <p class="tr-small">봇은 이 목록 안에서만 사고팝니다.</p>
+                </div>
+
+                <div>
+                    <span class="lab-label">기법과 설정</span>
+                    <div id="mt-catalog-state"></div>
+                    <div id="mt-editor"></div>
+                </div>
+
+                <div>
+                    <label class="lab-label" for="mt-cash">시작 금액</label>
+                    <div data-path="cash"><div class="lab-inline"><input id="mt-cash" class="tr-input" type="text" autocomplete="off" enterkeyhint="go"><span id="mt-cash-unit">달러</span></div></div>
+                    <p id="mt-cash-range" class="tr-small"></p>
+                </div>
+
+                <div>
+                    <span class="lab-label">기간</span>
+                    <div data-path="period">
+                        <div class="tr-seg" id="mt-period" data-value="3m" role="group" aria-label="기간">
+                            <button type="button" data-v="1m">1개월</button><button type="button" data-v="3m">3개월</button><button type="button" data-v="6m">6개월</button><button type="button" data-v="1y">1년</button><button type="button" data-v="3y">3년</button><button type="button" data-v="5y">5년</button><button type="button" data-v="custom">직접</button>
+                        </div>
+                    </div>
+                    <div id="mt-custom" class="lab-pair mt-2" hidden>
+                        <label data-path="start"><span class="tr-small">시작일</span><input id="mt-start" class="tr-input" type="date"></label>
+                        <label data-path="end"><span class="tr-small">마지막 날</span><input id="mt-end" class="tr-input" type="date"></label>
+                    </div>
+                    <p class="tr-small">마지막 날은 이미 끝난 어제까지입니다.</p>
+                    <p id="mt-slow" class="tr-small" hidden>오래된 분봉은 받는 데 몇 분 걸릴 수 있습니다.</p>
+                </div>
+
+                <div class="lab-run">
+                    <p id="mt-sentence" class="lab-sentence"></p>
+                    <p id="mt-counts" class="tr-small"></p>
+                    <p id="mt-size" class="tr-small lab-warn" role="status" hidden></p>
+                    <button type="submit" id="mt-submit" class="tr-btn tr-primary lab-submit">계산하기</button>
+                    <p id="mt-status" class="tr-small" role="status" aria-live="polite"></p>
+                    <div id="mt-banner" class="tr-banner" role="alert" hidden></div>
+                </div>
+            </form>
+
+            <section id="mt-output" aria-label="기법 시험 결과">
+                <div id="mt-progress" class="lab-progress" hidden>
+                    <p id="mt-progress-note" class="tr-small" hidden></p>
+                    <progress id="mt-bar" max="100" value="0" aria-label="계산 진행"></progress>
+                    <div class="lab-progress-line"><span id="mt-message" role="status"></span><b id="mt-pct"></b></div>
+                    <button type="button" id="mt-cancel" class="tr-btn">취소</button>
+                </div>
+                <p id="mt-empty" class="lab-empty">계산하기를 누르면 여기에 결과가 나옵니다.</p>
+                <div id="mt-result-wrap" class="lab-result" hidden>
+                    <div id="mt-stale" class="tr-banner" hidden>
+                        <p>조건을 바꿨습니다. 아래는 바꾸기 전의 결과입니다.</p>
+                        <button type="button" id="mt-again" class="tr-btn">다시 계산하기</button>
+                    </div>
+                    <div id="mt-result"></div>
+                </div>
+            </section>
+        </div>
+    </div>
+
+    <!-- ================= 저장한 결과 ================= -->
+    <div id="panel-saved" role="tabpanel" aria-labelledby="tab-saved" hidden>
+        <div id="saved-body"></div>
+    </div>
+
+    <noscript><p>이 화면은 자바스크립트를 켜야 보입니다.</p></noscript>
+</div>
+
+<script src="{{ url_for('static', filename='vendor/lightweight-charts-5.4.0.standalone.production.js') }}"></script>
+<script src="{{ url_for('static', filename='trading/chart-theme.js') }}"></script>
+<script src="{{ url_for('static', filename='trading/common.js') }}"></script>
+<script src="{{ url_for('static', filename='trading/charts.js') }}"></script>
+<script src="{{ url_for('static', filename='trading/config-editor.js') }}"></script>
+<script src="{{ url_for('static', filename='trading/lab.js') }}"></script>
+<script src="{{ url_for('static', filename='trading/lab-compare.js') }}"></script>
+<script src="{{ url_for('static', filename='trading/lab-dca.js') }}"></script>
+<script src="{{ url_for('static', filename='trading/lab-swing.js') }}"></script>
+<script src="{{ url_for('static', filename='trading/lab-method.js') }}"></script>
+{% endblock %}

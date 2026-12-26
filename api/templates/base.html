@@ -6,11 +6,12 @@
     ('/liquor', 'wine', '주류', false),
     ('/car', 'car', '내 차', true),
     ('/card', 'credit-card', '카드', true),
+    ('/principles', 'book-open', '판단 원리', false),
     ('/vwap/', 'trending-up', '자동매매', true)
 ] %}
 {% set ns = namespace(label='') %}
 {% for href, icon, label, locked in nav_items %}
-    {% if request.path == href %}{% set ns.label = label %}{% endif %}
+    {% if request.path == href or (href == '/vwap/' and request.path.startswith(href)) %}{% set ns.label = label %}{% endif %}
 {% endfor %}
 <!DOCTYPE html>
 <html lang="ko" class="light">
@@ -19,7 +20,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% block title %}{{ ns.label or 'Butler' }} · Butler{% endblock %}</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232563eb'/%3E%3Ctext x='16' y='23' font-family='sans-serif' font-size='19' font-weight='700' text-anchor='middle' fill='white'%3EB%3C/text%3E%3C/svg%3E">
-    <script>
+    <script nonce="{{ csp_nonce() }}">
         // 첫 화면이 그려지기 전에 테마를 적용합니다(깜빡임 방지).
         (function () {
             let theme = null;
@@ -30,7 +31,7 @@
         })();
     </script>
     <script src="{{ url_for('static', filename='vendor/tailwindcss-3.4.17.js') }}"></script>
-    <script>
+    <script nonce="{{ csp_nonce() }}">
         tailwind.config = {
             darkMode: 'class',
             theme: {
@@ -63,6 +64,9 @@
         }
 
         /* Custom Transition */
+        /* 닫힌 메뉴의 그림자가 화면 왼쪽 끝에 비치지 않게 */
+        #left-sidebar.-translate-x-full { box-shadow: none; }
+        .dark main { scrollbar-color: #4b5563 transparent; }
         .sidebar-transition {
             transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
         }
@@ -74,8 +78,9 @@
             }
         }
     </style>
-    <script>
+    <script nonce="{{ csp_nonce() }}">
         // 공용 헬퍼: 페이지 본문(content) 스크립트가 base 하단 스크립트보다 먼저 실행되므로 <head> 에 둔다.
+        {% if not static_page %}
         // 공용 fetch: 같은 출처 쿠키(vwap_session)로 인증한다.
         // 기본(사용자가 직접 연 기능): 401이면 로그인 화면으로 보내고, 이동 후 영원히 끝나지 않는 Promise를 돌려
         //   호출한 쪽의 후속 처리를 중단시킨다.
@@ -95,6 +100,7 @@
             }
             return res;
         };
+        {% endif %}
 
         // HTML 텍스트/속성 값에 넣는 문자열 이스케이프
         window.escapeHtml = function(value) {
@@ -110,7 +116,7 @@
 </head>
 <body class="bg-gray-50 dark:bg-dark-bg text-gray-900 dark:text-gray-100 transition-colors duration-300">
     <!-- Overlay for mobile -->
-    <div id="sidebar-overlay" onclick="closeAllSidebars()" class="fixed inset-0 sidebar-overlay hidden lg:hidden"></div>
+    <div id="sidebar-overlay" data-click="closeAllSidebars" class="fixed inset-0 sidebar-overlay hidden lg:hidden"></div>
 
     <div class="flex h-screen overflow-hidden relative">
 
@@ -124,13 +130,13 @@
                         </span>
                         <span class="text-lg font-bold tracking-tight">재승's Butler</span>
                     </a>
-                    <button type="button" onclick="toggleSidebar('left-sidebar')" aria-label="메뉴 닫기" class="lg:hidden w-10 h-10 flex items-center justify-center hover:bg-gray-100 dark:hover:bg-dark-card rounded-lg">
+                    <button type="button" data-click="toggleSidebar" data-arg="left-sidebar" aria-label="메뉴 닫기" class="lg:hidden w-10 h-10 flex items-center justify-center hover:bg-gray-100 dark:hover:bg-dark-card rounded-lg">
                         <i data-lucide="x" class="w-5 h-5"></i>
                     </button>
                 </div>
 
                 <!-- Dark Mode Toggle -->
-                <button type="button" onclick="toggleDarkMode()" class="w-full min-h-10 flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-gray-100 dark:hover:bg-dark-card transition-colors mb-2">
+                <button type="button" data-click="toggleDarkMode" class="w-full min-h-10 flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-gray-100 dark:hover:bg-dark-card transition-colors mb-2">
                     <i data-lucide="moon" class="w-5 h-5 dark:hidden"></i>
                     <i data-lucide="sun" class="w-5 h-5 hidden dark:block"></i>
                     <span class="text-sm font-medium">테마 변경</span>
@@ -139,7 +145,7 @@
                 <!-- Navigation -->
                 <nav class="space-y-1 flex-1" aria-label="메뉴">
                     {% for href, icon, label, locked in nav_items %}
-                    {% set active = request.path == href %}
+                    {% set active = request.path == href or (href == '/vwap/' and request.path.startswith(href)) %}
                     <a href="{{ href }}" {% if active %}aria-current="page"{% endif %} class="flex items-center gap-3 min-h-10 px-3 py-2 rounded-lg transition-colors group {% if active %}bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 font-bold{% else %}hover:bg-gray-100 dark:hover:bg-dark-card font-medium{% endif %}">
                         <i data-lucide="{{ icon }}" class="w-5 h-5 {% if active %}text-blue-600 dark:text-blue-300{% else %}text-gray-500 dark:text-gray-400 group-hover:text-blue-500{% endif %}"></i>
                         <span class="text-sm">{{ label }}</span>
@@ -157,15 +163,19 @@
                 </nav>
 
                 <div class="mt-4 space-y-2 border-t border-gray-200 dark:border-dark-border pt-3">
+                    {% if static_page %}
+                    <a href="/vwap/" class="flex items-center min-h-10 px-3 text-xs font-bold text-blue-700 dark:text-blue-300 rounded-lg hover:bg-gray-100 dark:hover:bg-dark-card">로그인</a>
+                    {% else %}
                     <div id="session-box" class="flex items-center justify-between gap-2 min-h-10 px-1">
                         <span id="session-text" class="text-xs text-gray-600 dark:text-gray-300">로그인 상태 확인 중</span>
                         <a id="login-link" href="/vwap/" class="hidden min-h-10 px-3 items-center text-xs font-bold text-blue-700 dark:text-blue-300 rounded-lg hover:bg-gray-100 dark:hover:bg-dark-card">로그인</a>
-                        <button type="button" id="logout-button" onclick="butlerLogout()" class="hidden min-h-10 px-3 items-center text-xs font-bold text-gray-700 dark:text-gray-200 rounded-lg border border-gray-200 dark:border-dark-border hover:bg-gray-100 dark:hover:bg-dark-card">로그아웃</button>
+                        <button type="button" id="logout-button" data-click="butlerLogout" class="hidden min-h-10 px-3 items-center text-xs font-bold text-gray-700 dark:text-gray-200 rounded-lg border border-gray-200 dark:border-dark-border hover:bg-gray-100 dark:hover:bg-dark-card">로그아웃</button>
                     </div>
                     <div class="flex items-center gap-2 px-1" role="status">
                         <span id="server-dot" class="w-2.5 h-2.5 rounded-full bg-gray-400"></span>
                         <span class="text-xs text-gray-600 dark:text-gray-300">S9 서버: <b id="server-state">확인 중</b></span>
                     </div>
+                    {% endif %}
                 </div>
             </div>
         </aside>
@@ -174,7 +184,7 @@
         <main class="flex-1 min-w-0 overflow-y-auto overflow-x-hidden relative bg-white dark:bg-dark-bg w-full">
             <header class="sticky top-0 z-30 glass border-b border-gray-200 dark:border-dark-border px-4 lg:px-8 py-3 flex items-center justify-between">
                 <div class="flex items-center gap-3">
-                    <button type="button" onclick="toggleSidebar('left-sidebar')" aria-label="메뉴 열기" class="w-10 h-10 flex items-center justify-center hover:bg-gray-100 dark:hover:bg-dark-card rounded-lg lg:hidden">
+                    <button type="button" data-click="toggleSidebar" data-arg="left-sidebar" aria-label="메뉴 열기" class="w-10 h-10 flex items-center justify-center hover:bg-gray-100 dark:hover:bg-dark-card rounded-lg lg:hidden">
                         <i data-lucide="menu" class="w-5 h-5"></i>
                     </button>
                     <h1 class="text-base lg:text-lg font-semibold" id="page-title">{% block page_title %}홈{% endblock %}</h1>
@@ -189,12 +199,12 @@
 
     <!-- [MODAL] Reusable Modal for Management -->
     <div id="common-modal" class="fixed inset-0 z-[100] hidden items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="modal-title">
-        <div class="absolute inset-0 bg-black/60 backdrop-blur-sm" onclick="closeModal()"></div>
+        <div class="absolute inset-0 bg-black/60 backdrop-blur-sm" data-click="closeModal"></div>
         <div class="relative bg-white dark:bg-dark-sidebar w-full max-w-md max-h-[90vh] flex flex-col rounded-2xl shadow-2xl border border-gray-200 dark:border-dark-border overflow-hidden transform transition-all">
             <div class="p-5 overflow-y-auto">
                 <div class="flex items-center justify-between mb-4">
                     <h3 id="modal-title" class="text-xl font-bold">제목</h3>
-                    <button type="button" onclick="closeModal()" aria-label="닫기" class="w-10 h-10 flex items-center justify-center hover:bg-gray-100 dark:hover:bg-dark-card rounded-lg transition-colors">
+                    <button type="button" data-click="closeModal" aria-label="닫기" class="w-10 h-10 flex items-center justify-center hover:bg-gray-100 dark:hover:bg-dark-card rounded-lg transition-colors">
                         <i data-lucide="x" class="w-5 h-5"></i>
                     </button>
                 </div>
@@ -221,7 +231,14 @@
     </div>
     <div id="butler-toast-box" class="fixed bottom-4 inset-x-4 z-[140] flex flex-col items-center gap-2 pointer-events-none" aria-live="polite"></div>
 
-    <script>
+    <script nonce="{{ csp_nonce() }}">
+        // 누르는 것은 data-click 에 아래 목록의 함수 이름을 적습니다. HTML 속성에 코드를 적으면(onclick) 스크립트를 엄격하게 막는 화면에서 동작하지 않습니다.
+        const CLICKS = ['closeAllSidebars', 'toggleSidebar', 'toggleDarkMode', 'closeModal', 'butlerLogout', 'addKeywordAction', 'addGroupAction'];
+        document.addEventListener('click', event => {
+            const target = event.target.closest('[data-click]');
+            if (target && CLICKS.includes(target.dataset.click)) window[target.dataset.click](target.dataset.arg);
+        });
+
         // ---- 공용 알림 · 확인창 ----
         window.butlerToast = function(message, type) {
             const colors = { success: 'bg-green-700', error: 'bg-red-700', info: 'bg-gray-900' };
@@ -275,6 +292,7 @@
             return confirmQueue;
         };
 
+        {% if not static_page %}
         // ---- 로그인 상태 · 서버 상태 ----
         async function refreshSession() {
             let loggedIn = null;
@@ -320,6 +338,7 @@
         document.addEventListener('visibilitychange', () => {
             if (document.visibilityState === 'visible') { refreshServerState(); refreshSession(); }
         });
+        {% endif %}
         try {
             const flash = JSON.parse(sessionStorage.getItem('butler_flash') || 'null');
             sessionStorage.removeItem('butler_flash');
@@ -332,7 +351,7 @@
             document.getElementById('modal-title').innerText = title;
             document.getElementById('modal-body').innerHTML = bodyHtml;
             document.getElementById('modal-footer').innerHTML = footerHtml || `
-                <button onclick="closeModal()" class="px-4 py-2 text-sm font-medium text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors">닫기</button>
+                <button data-click="closeModal" class="px-4 py-2 text-sm font-medium text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors">닫기</button>
             `;
             modal.classList.remove('hidden');
             modal.classList.add('flex');
@@ -345,6 +364,7 @@
             modal.classList.remove('flex');
         }
 
+        {% if not static_page %}
         // 키워드 관리 전역 함수 (그룹핑 관리 추가)
         window.handleManageNews = async function() {
             try {
@@ -375,7 +395,7 @@
                             <label class="block text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-widest mb-2">새 키워드 추가 (Discord 수집용)</label>
                             <div class="flex gap-2">
                                 <input type="text" id="new-keyword" aria-label="새 키워드" placeholder="예: 인공지능" class="flex-1 px-4 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none">
-                                <button onclick="addKeywordAction()" class="px-4 py-2 bg-blue-600 text-white text-sm font-bold rounded-xl hover:bg-blue-700 transition-colors">추가</button>
+                                <button data-click="addKeywordAction" class="px-4 py-2 bg-blue-600 text-white text-sm font-bold rounded-xl hover:bg-blue-700 transition-colors">추가</button>
                             </div>
                         </div>
 
@@ -384,7 +404,7 @@
                             <label class="block text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-widest mb-2">새 그룹 생성 (Web 묶어보기용)</label>
                             <div class="flex gap-2">
                                 <input type="text" id="new-group-name" aria-label="새 그룹 이름" placeholder="예: QUANTUM" class="flex-1 px-4 py-2 bg-gray-100 dark:bg-dark-card border-none rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none">
-                                <button onclick="addGroupAction()" class="px-4 py-2 bg-green-700 text-white text-sm font-bold rounded-xl hover:bg-green-800 transition-colors">그룹 생성</button>
+                                <button data-click="addGroupAction" class="px-4 py-2 bg-green-700 text-white text-sm font-bold rounded-xl hover:bg-green-800 transition-colors">그룹 생성</button>
                             </div>
                         </div>
 
@@ -564,6 +584,8 @@
                 }
             } catch (e) { butlerToast('서버에 연결하지 못했습니다.', 'error'); }
         };
+
+        {% endif %}
 
         // Init Lucide Icons
         lucide.createIcons();

@@ -1,10 +1,14 @@
 import time
 import uuid
 import logging
+import threading
 import requests
 import pandas as pd
 from abc import ABC, abstractmethod
+from contextlib import contextmanager
 from datetime import datetime
+from core.trading import toss_client
+from core.trading.toss_client import TossClient, TossCredentials, TossError, error_code, get_toss_client
 from core.vwap.config_manager import VwapConfigManager
 from core.vwap.trade_metrics import enrich_record
 
@@ -17,6 +21,46 @@ def _to_float(value):
         return float(value)
     except (TypeError, ValueError):
         return None
+
+
+_REAL_REQUESTS = requests
+_swapped_client = None  # (바꿔 낀 requests, 그것만 쓰는 연결)
+_call_level = threading.local()
+
+
+def _shared_client() -> TossClient:
+    """프로세스에 하나인 토스 연결(ADR-0022). 시험이 이 모듈의 requests 를 가짜로 바꾸면 그 가짜로만 보내는
+    별도 연결을 써서, 가짜 토큰이 실제 연결에 섞이지 않게 합니다."""
+    global _swapped_client
+    if requests is _REAL_REQUESTS:
+        return get_toss_client()
+    if _swapped_client is None or _swapped_client[0] is not requests:
+        fake = requests
+        _swapped_client = (fake, TossClient(
+            transport=lambda method, url, **kwargs: getattr(fake, method.lower())(url, **kwargs)))
+    return _swapped_client[1]
+
+
+@contextmanager
+def background_calls():
+    """이 안에서 부르는 조회는 실거래보다 뒤에 보냅니다(가상 매매 시세, 화면 조회, 옛 백테스트)."""
+    before = getattr(_call_level, "value", None)
+    _call_level.value = toss_client.NORMAL
+    try:
+        yield
+    finally:
+        _call_level.value = before
+
+
+def _error_text(e) -> str:
+    """로그에 남길 오류 설명. 다른 예외의 문구에는 응답 내용이 들어 있을 수 있어 종류만 남깁니다."""
+    return str(e) if isinstance(e, TossError) else type(e).__name__
+
+
+def _http_text(res) -> str:
+    """로그에 남길 응답 설명 (상태 코드와 오류 코드만. 응답 본문은 남기지 않음)."""
+    code = error_code(res)
+    return f"HTTP {res.status_code}" + (f", {code}" if code else "")
 
 
 class Broker(ABC):
@@ -103,9 +147,7 @@ class TossBroker(Broker):
         self.client_id = client_id
         self.client_secret = client_secret
         self.account_seq = account_seq
-        self.access_token = ""
-        self.token_expiry = 0.0  # Unix timestamp
-        self.base_url = "https://openapi.tossinvest.com"
+        self.base_url = toss_client.BASE_URL
         # 마지막 get_candles 의 출처("toss"/"yahoo"/"mock")와 '요청 범위를 다 받았는지' (관측·진입 보류 판단용)
         self.last_candles_source = ""
         self.last_candles_complete = True
@@ -119,6 +161,44 @@ class TossBroker(Broker):
         self.mock_mode = self.is_mock_only
         if self.mock_mode:
             print("[TossBroker] API Key 누락으로 인해 시세 조회용 가상 Mock 모드로 작동합니다.")
+        else:
+            # (ADR-0022) 방금 읽은 설정의 키를 공유 연결에 알립니다. 요청할 때는 이 브로커가 받은 키와 계좌를 함께 넘기므로,
+            # 설정이 바뀐 뒤에 남아 있는 옛 브로커가 새 키를 되돌리거나 다른 계좌로 주문하지 않습니다.
+            _shared_client().configure(client_id, client_secret, account_seq)
+
+    def _credentials(self) -> TossCredentials:
+        return TossCredentials(self.client_id, self.client_secret, str(self.account_seq or ""))
+
+    @property
+    def access_token(self) -> str:
+        return "" if self.is_mock_only else _shared_client().peek_token(self._credentials())[0]
+
+    @access_token.setter
+    def access_token(self, value):
+        _shared_client().adopt_token(self._credentials(), value, self.token_expiry)
+
+    @property
+    def token_expiry(self) -> float:
+        """토큰이 끝나는 시각 (Unix timestamp)"""
+        return 0.0 if self.is_mock_only else _shared_client().peek_token(self._credentials())[1]
+
+    @token_expiry.setter
+    def token_expiry(self, value):
+        _shared_client().adopt_token(self._credentials(), self.access_token, value)
+
+    @staticmethod
+    def _level(is_order: bool = False) -> int:
+        if is_order:
+            return toss_client.ORDER
+        level = getattr(_call_level, "value", None)
+        return toss_client.LIVE if level is None else level
+
+    def _send(self, method: str, path: str, group: str, params=None, body=None, account: bool = False,
+              is_order: bool = False):
+        """공유 연결로 보내고 응답을 그대로 돌려줍니다. 응답이 없으면 TossError (문구에 비밀값 없음).
+        429 는 예전처럼 다시 보내지 않고 호출한 쪽이 실패로 처리합니다."""
+        return _shared_client().exchange(self._credentials(), method, path, group=group, priority=self._level(is_order),
+                                         params=params, body=body, account=account, timeout=5, resend_429=False)
 
     def _fetch_yahoo_candles(self, ticker: str, interval: str, limit: int = 100) -> pd.DataFrame:
         """야후 파이낸스 차트 API로부터 무료 실시간/지연 분봉 데이터를 수집합니다."""
@@ -198,61 +278,29 @@ class TossBroker(Broker):
             
         return pd.DataFrame()
 
-    def _ensure_token(self):
-        """액세스 토큰의 유효성을 검사하고 만료 5분 전이면 재발급받습니다."""
+    def _ensure_token(self, is_order: bool = False):
+        """쓸 수 있는 토큰이 있는지 확인하고, 없거나 곧 끝나면 공유 연결에서 새로 받습니다."""
         if self.is_mock_only:
             return
-
-        now = time.time()
-        if self.access_token and (self.token_expiry - now > 300):
-            return  # 유효함
-        
-        url = f"{self.base_url}/oauth2/token"
-        headers = {"Content-Type": "application/x-www-form-urlencoded"}
-        data = {
-            "grant_type": "client_credentials",
-            "client_id": self.client_id,
-            "client_secret": self.client_secret
-        }
-        
         try:
-            res = requests.post(url, headers=headers, data=data, timeout=5)
-            if res.status_code == 200:
-                res_data = res.json()
-                self.access_token = res_data.get("access_token")
-                expires_in = float(res_data.get("expires_in", 3600))
-                self.token_expiry = time.time() + expires_in
-                # 이전에 일시 장애로 mock 모드에 빠졌었더라도 토큰 재발급에 성공했으므로 정상 모드로 복귀
-                self.mock_mode = False
-                print("[TossBroker] OAuth 토큰이 성공적으로 갱신되었습니다.")
-            else:
-                logger = logging.getLogger("vwap_bot")
-                err_msg = f"[TossBroker] 토큰 발급 실패 (HTTP {res.status_code}): {res.text}"
-                logger.error(err_msg)
-                # 발급 실패 표시(대시보드용). (ADR-0010) 키가 있으면 아래에서 예외를 던지므로 호출부는 실패를 그대로 봅니다
-                # — 모의 분기로 '조용히' 넘어가지 않습니다(분기는 is_mock_only 기준).
-                self.mock_mode = True
-                if not self.is_mock_only:
-                    raise Exception(err_msg)
+            issued = _shared_client().ensure_token(self._credentials(), self._level(is_order))
         except Exception as e:
-            logger = logging.getLogger("vwap_bot")
-            logger.error(f"[TossBroker] 토큰 발급 예외 발생: {e}")
+            logging.getLogger("vwap_bot").error(f"[TossBroker] 토큰 발급 예외 발생: {_error_text(e)}")
+            # 발급 실패 표시(대시보드용). (ADR-0010) 키가 있으면 예외를 던지므로 호출부는 실패를 그대로 봅니다
+            # — 모의 분기로 '조용히' 넘어가지 않습니다(분기는 is_mock_only 기준).
             self.mock_mode = True
-            if not self.is_mock_only:
-                raise e
+            raise
+        # 토큰이 준비됐으면(다른 스레드가 받은 것이어도) 정상 모드로 복귀
+        self.mock_mode = False
+        if issued:
+            print("[TossBroker] OAuth 토큰이 성공적으로 갱신되었습니다.")
 
     def get_balance(self) -> dict:
         self._ensure_token()
         if self.is_mock_only:
             # Mock 데이터 반환
             return {"cash": 10000000.0, "holdings": {}}
-        
-        headers = {
-            "Authorization": f"Bearer {self.access_token}",
-            "X-Tossinvest-Account": self.account_seq,
-            "Content-Type": "application/json"
-        }
-        
+
         # 현재 실거래 종목 설정을 통해 통화 결정
         try:
             config = VwapConfigManager.load_config()
@@ -265,23 +313,18 @@ class TossBroker(Broker):
         try:
             # 1. 예수금 조회
             cash = 0.0
-            power_res = requests.get(
-                f"{self.base_url}/api/v1/buying-power",
-                headers=headers,
-                params={"currency": currency},
-                timeout=5
-            )
+            power_res = self._send("GET", "/api/v1/buying-power", "ORDER_INFO", params={"currency": currency}, account=True)
             if power_res.status_code == 200:
                 cash = float(power_res.json().get("result", {}).get("cashBuyingPower", 0.0))
             else:
                 logger = logging.getLogger("vwap_bot")
-                err_msg = f"[TossBroker] get_balance (buying-power) API 에러 (HTTP {power_res.status_code}): {power_res.text}"
+                err_msg = f"[TossBroker] get_balance (buying-power) API 에러 ({_http_text(power_res)})"
                 logger.error(err_msg)
-                raise Exception(err_msg)
+                raise TossError(err_msg)
             
             # 2. 보유 종목 조회
             holdings = {}
-            holdings_res = requests.get(f"{self.base_url}/api/v1/holdings", headers=headers, timeout=5)
+            holdings_res = self._send("GET", "/api/v1/holdings", "ASSET", account=True)
             if holdings_res.status_code == 200:
                 res_json = holdings_res.json()
                 items = res_json.get("result", {}).get("items", [])
@@ -293,14 +336,14 @@ class TossBroker(Broker):
                         holdings[ticker] = {"qty": qty, "entry_price": entry_price}
             else:
                 logger = logging.getLogger("vwap_bot")
-                err_msg = f"[TossBroker] get_balance (holdings) API 에러 (HTTP {holdings_res.status_code}): {holdings_res.text}"
+                err_msg = f"[TossBroker] get_balance (holdings) API 에러 ({_http_text(holdings_res)})"
                 logger.error(err_msg)
-                raise Exception(err_msg)
+                raise TossError(err_msg)
                         
             return {"cash": cash, "holdings": holdings}
         except Exception as e:
             logger = logging.getLogger("vwap_bot")
-            logger.error(f"[TossBroker] get_balance 예외 발생: {e}")
+            logger.error(f"[TossBroker] get_balance 예외 발생: {_error_text(e)}")
             # 하위 호환을 위해 기존 형태(cash 0, holdings 빈값)는 유지하되,
             # 호출자가 '진짜 0'과 '조회 실패'를 구분할 수 있도록 error 플래그를 함께 반환합니다.
             # (봇은 이 플래그가 있으면 해당 주기를 건너뜁니다 — 보유 0주로 오인해 체결 판정이 틀어지는 것 방지)
@@ -350,11 +393,6 @@ class TossBroker(Broker):
                 return pd.DataFrame(data)
 
         # 2. 실거래 모드 & 1m/1d인 경우에는 토스 공식 실시간 API 호출
-        headers = {
-            "Authorization": f"Bearer {self.access_token}",
-            "Content-Type": "application/json"
-        }
-
         try:
             # (ADR-0008) 세션 시작부터의 봉을 받기 위해 200봉 초과 요청은 `before`/`nextBefore` 로 페이징을 '시도'합니다.
             # [미확인 가정] 토스 candles API 가 응답 result.nextBefore 를 주고 요청 파라미터 before 를 받는다는 것.
@@ -369,11 +407,11 @@ class TossBroker(Broker):
                 if before:
                     params["before"] = before
                 try:
-                    res = requests.get(f"{self.base_url}/api/v1/candles", headers=headers, params=params, timeout=5)
+                    res = self._send("GET", "/api/v1/candles", "MARKET_DATA_CHART", params=params)
                 except Exception as page_exc:
                     if not frames:
                         raise
-                    page_error = f"예외 {page_exc}"
+                    page_error = f"예외 {_error_text(page_exc)}"
                     break
                 if res.status_code != 200:
                     if frames:
@@ -396,7 +434,7 @@ class TossBroker(Broker):
                     # 2페이지 이후 파싱 실패: 이미 받은 봉은 버리지 않고 받은 만큼만 반환 (첫 페이지면 바깥 except → Yahoo 폴백)
                     if not frames:
                         raise
-                    page_error = f"파싱 오류 {parse_exc}"
+                    page_error = f"파싱 오류 {_error_text(parse_exc)}"
                     break
                 if pages == 0:
                     self._log_candle_timestamp_probe(raw_candles, result)
@@ -428,7 +466,7 @@ class TossBroker(Broker):
                 self.last_candles_source = "toss"
                 return pd.DataFrame()
             if res is not None:
-                print(f"[TossBroker] get_candles API 에러 (HTTP {res.status_code}): {res.text}")
+                print(f"[TossBroker] get_candles API 에러 ({_http_text(res)})")
                 # 실거래 모드에서도 토스 API 에러 시 최종 폴백으로 야후 파이낸스 한번 더 시도
                 df = self._fetch_yahoo_candles(ticker, interval, limit)
                 if not df.empty:
@@ -436,7 +474,7 @@ class TossBroker(Broker):
                     return df
                 return pd.DataFrame()
         except Exception as e:
-            print(f"[TossBroker] get_candles 예외 발생: {e}")
+            print(f"[TossBroker] get_candles 예외 발생: {_error_text(e)}")
             # 예외 시 야후 파이낸스 폴백
             df = self._fetch_yahoo_candles(ticker, interval, limit)
             if not df.empty:
@@ -456,22 +494,16 @@ class TossBroker(Broker):
         호출 후 self.last_place_order_outcome:
           "ok"       — 접수 성공
           "rejected" — 서버가 명시적으로 거부(4xx, request-in-progress 제외). 새 키로 재시도해야 함
-          "unknown"  — 접수 여부 불명(타임아웃/네트워크 예외/5xx/409 request-in-progress). 같은 키로 재시도 권장
+          "unknown"  — 접수 여부 불명(타임아웃/네트워크 예외/예상 밖의 2xx·3xx/5xx/409 request-in-progress). 같은 키로 재시도 권장
         self.last_client_order_id: 이번 요청에 사용한 clientOrderId
         """
         self.last_place_order_outcome = "unknown"
         self.last_client_order_id = client_order_id or str(uuid.uuid4())
-        self._ensure_token()
+        self._ensure_token(is_order=True)
         if self.is_mock_only:  # (ADR-0010) 키 미설정일 때만 모의 주문 — mock_mode(토큰 실패 표시)로 분기 금지
             print(f"[TossBroker MOCK] {ticker} {side} {qty}주 주문 성공 (가격: {price})")
             return f"mock_order_{uuid.uuid4().hex[:8]}"
-            
-        headers = {
-            "Authorization": f"Bearer {self.access_token}",
-            "X-Tossinvest-Account": self.account_seq,
-            "Content-Type": "application/json"
-        }
-        
+
         # 공식 OpenAPI에서는 symbol, orderType 필드명을 사용하며
         # MARKET 주문일 경우 price가 전달되면 안 됨
         data = {
@@ -485,7 +517,7 @@ class TossBroker(Broker):
             data["price"] = price
             
         try:
-            res = requests.post(f"{self.base_url}/api/v1/orders", headers=headers, json=data, timeout=5)
+            res = self._send("POST", "/api/v1/orders", "ORDER", body=data, account=True, is_order=True)
             if res.status_code == 200 or res.status_code == 201:
                 order_id = res.json().get("result", {}).get("orderId", "")
                 self.last_place_order_outcome = "ok" if order_id else "unknown"
@@ -496,34 +528,29 @@ class TossBroker(Broker):
                     err_code = (res.json().get("error") or {}).get("code", "")
                 except Exception:
                     pass
-                if res.status_code >= 500 or err_code == "request-in-progress":
+                if res.status_code < 400 or res.status_code >= 500 or err_code == "request-in-progress":
                     self.last_place_order_outcome = "unknown"
                 else:
                     self.last_place_order_outcome = "rejected"
-                print(f"[TossBroker] place_order 주문 실패 (HTTP {res.status_code}, {err_code}): {res.text}")
+                print(f"[TossBroker] place_order 주문 실패 ({_http_text(res)})")
                 return ""
         except Exception as e:
             self.last_place_order_outcome = "unknown"
-            print(f"[TossBroker] place_order 예외 발생: {e}")
+            print(f"[TossBroker] place_order 예외 발생: {_error_text(e)}")
             return ""
 
     def cancel_order(self, order_id: str) -> bool:
-        self._ensure_token()
+        self._ensure_token(is_order=True)
         if self.is_mock_only:  # (ADR-0010)
             print(f"[TossBroker MOCK] 주문 취소 성공 (ID: {order_id})")
             return True
-            
-        headers = {
-            "Authorization": f"Bearer {self.access_token}",
-            "X-Tossinvest-Account": self.account_seq,
-            "Content-Type": "application/json"
-        }
+
         try:
             # 공식 API는 DELETE가 아닌 POST /api/v1/orders/{orderId}/cancel 이며 빈 JSON body 필요
-            res = requests.post(f"{self.base_url}/api/v1/orders/{order_id}/cancel", headers=headers, json={}, timeout=5)
+            res = self._send("POST", f"/api/v1/orders/{order_id}/cancel", "ORDER", body={}, account=True, is_order=True)
             return res.status_code == 200 or res.status_code == 204
         except Exception as e:
-            print(f"[TossBroker] cancel_order 예외 발생: {e}")
+            print(f"[TossBroker] cancel_order 예외 발생: {_error_text(e)}")
             return False
 
     def get_open_orders(self, ticker: str) -> list:
@@ -534,16 +561,11 @@ class TossBroker(Broker):
         if self.is_mock_only:  # (ADR-0010)
             return []
 
-        headers = {
-            "Authorization": f"Bearer {self.access_token}",
-            "X-Tossinvest-Account": self.account_seq,
-            "Content-Type": "application/json"
-        }
         params = {"symbol": ticker, "status": "OPEN"}
         try:
-            res = requests.get(f"{self.base_url}/api/v1/orders", headers=headers, params=params, timeout=5)
+            res = self._send("GET", "/api/v1/orders", "ORDER_HISTORY", params=params, account=True)
             if res.status_code != 200:
-                print(f"[TossBroker] get_open_orders API 에러 (HTTP {res.status_code}): {res.text}")
+                print(f"[TossBroker] get_open_orders API 에러 ({_http_text(res)})")
                 self.last_open_orders_failed = True
                 return []
             if res.status_code == 200:
@@ -562,7 +584,7 @@ class TossBroker(Broker):
                 return orders
             return []
         except Exception as e:
-            print(f"[TossBroker] get_open_orders 예외: {e}")
+            print(f"[TossBroker] get_open_orders 예외: {_error_text(e)}")
             self.last_open_orders_failed = True
             return []
 
@@ -586,20 +608,15 @@ class TossBroker(Broker):
         try:
             self._ensure_token()
         except Exception as e:
-            print(f"[TossBroker] get_order 토큰 확보 실패: {e}")
+            print(f"[TossBroker] get_order 토큰 확보 실패: {_error_text(e)}")
             return None
         if self.is_mock_only:  # (ADR-0010)
             return None
 
-        headers = {
-            "Authorization": f"Bearer {self.access_token}",
-            "X-Tossinvest-Account": self.account_seq,
-            "Content-Type": "application/json"
-        }
         try:
-            res = requests.get(f"{self.base_url}/api/v1/orders/{order_id}", headers=headers, timeout=5)
+            res = self._send("GET", f"/api/v1/orders/{order_id}", "ORDER_HISTORY", account=True)
             if res.status_code != 200:
-                print(f"[TossBroker] get_order API 에러 (HTTP {res.status_code}): {res.text}")
+                print(f"[TossBroker] get_order API 에러 ({_http_text(res)})")
                 return None
             o = res.json().get("result") or {}
             ex = o.get("execution") or {}
@@ -622,7 +639,7 @@ class TossBroker(Broker):
                 "canceled_at": o.get("canceledAt"),
             }
         except Exception as e:
-            print(f"[TossBroker] get_order 예외 발생: {e}")
+            print(f"[TossBroker] get_order 예외 발생: {_error_text(e)}")
             return None
 
     def get_current_price(self, ticker: str) -> float:
@@ -632,24 +649,20 @@ class TossBroker(Broker):
             df = self.get_candles(ticker, "1m", 1)
             return float(df.iloc[-1]['close']) if not df.empty else 0.0
 
-        headers = {
-            "Authorization": f"Bearer {self.access_token}",
-            "Content-Type": "application/json"
-        }
         try:
-            res = requests.get(f"{self.base_url}/api/v1/prices", headers=headers, params={"symbols": ticker}, timeout=5)
+            res = self._send("GET", "/api/v1/prices", "MARKET_DATA", params={"symbols": ticker})
             if res.status_code == 200:
                 results = res.json().get("result", [])
                 if results:
                     return float(results[0].get("lastPrice", 0.0))
             else:
-                print(f"[TossBroker] get_current_price API 에러 (HTTP {res.status_code}): {res.text}")
+                print(f"[TossBroker] get_current_price API 에러 ({_http_text(res)})")
             
             # API 호출 실패 시 get_candles(야후 파이낸스 포함)의 최신 종가로 폴백
             df = self.get_candles(ticker, "1m", 1)
             return float(df.iloc[-1]['close']) if not df.empty else 0.0
         except Exception as e:
-            print(f"[TossBroker] get_current_price 예외 발생: {e}")
+            print(f"[TossBroker] get_current_price 예외 발생: {_error_text(e)}")
             try:
                 df = self.get_candles(ticker, "1m", 1)
                 return float(df.iloc[-1]['close']) if not df.empty else 0.0
@@ -665,16 +678,11 @@ class TossBroker(Broker):
         # Mock 모드일 경우 각 ticker별 get_current_price 순회
         if self.is_mock_only:  # (ADR-0010)
             return {t: self.get_current_price(t) for t in tickers}
-            
-        headers = {
-            "Authorization": f"Bearer {self.access_token}",
-            "Content-Type": "application/json"
-        }
-        
+
         # 콤마로 연결
         symbols_str = ",".join(tickers)
         try:
-            res = requests.get(f"{self.base_url}/api/v1/prices", headers=headers, params={"symbols": symbols_str}, timeout=5)
+            res = self._send("GET", "/api/v1/prices", "MARKET_DATA", params={"symbols": symbols_str})
             if res.status_code == 200:
                 results = res.json().get("result", [])
                 prices_map = {}
@@ -694,9 +702,9 @@ class TossBroker(Broker):
                         prices_map[t] = self.get_current_price(t)
                 return prices_map
             else:
-                print(f"[TossBroker] get_current_prices API 에러 (HTTP {res.status_code}): {res.text}")
+                print(f"[TossBroker] get_current_prices API 에러 ({_http_text(res)})")
         except Exception as e:
-            print(f"[TossBroker] get_current_prices 예외 발생: {e}")
+            print(f"[TossBroker] get_current_prices 예외 발생: {_error_text(e)}")
             
         # 실패 시 개별 폴백
         return {t: self.get_current_price(t) for t in tickers}
@@ -761,13 +769,16 @@ class VirtualBroker(Broker):
 
     def get_candles(self, ticker: str, interval: str, limit: int) -> pd.DataFrame:
         # 시세 데이터는 실제 브로커(또는 Mock 시세 소스)로부터 투명하게 조달
-        return self.source_broker.get_candles(ticker, interval, limit)
+        with background_calls():
+            return self.source_broker.get_candles(ticker, interval, limit)
 
     def get_current_price(self, ticker: str) -> float:
-        return self.source_broker.get_current_price(ticker)
+        with background_calls():
+            return self.source_broker.get_current_price(ticker)
 
     def get_current_prices(self, tickers: list) -> dict:
-        return self.source_broker.get_current_prices(tickers)
+        with background_calls():
+            return self.source_broker.get_current_prices(tickers)
 
     def place_order(self, ticker: str, side: str, price: float, qty: float, order_type: str = "LIMIT",
                     client_order_id: str = None) -> str:

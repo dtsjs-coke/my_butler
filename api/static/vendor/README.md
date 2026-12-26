@@ -11,6 +11,11 @@
 | `chart-4.4.1.umd.min.js` | 4.4.1 | https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js | MIT |
 | `marked-12.0.2.min.js` | 12.0.2 | https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js | MIT |
 | `dompurify-3.1.6.min.js` | 3.1.6 | https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js | Apache-2.0 또는 MPL-2.0 |
+| `lightweight-charts-5.4.0.standalone.production.js` | 5.4.0 | https://registry.npmjs.org/lightweight-charts/-/lightweight-charts-5.4.0.tgz (`dist/lightweight-charts.standalone.production.js`) | Apache-2.0 |
 | `xlsx-0.18.5.full.min.js` | 0.18.5 | https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js | Apache-2.0 |
 
 `xlsx` 는 아직 어느 화면도 이 파일을 쓰지 않습니다(정산 화면은 cdnjs 를 그대로 씁니다).
+
+`lightweight-charts` 는 TradingView, Inc. 의 저작물입니다. 이 라이브러리를 쓰는 화면에는 출처(https://www.tradingview.com/)를 표시합니다.
+차트 옵션 `layout.attributionLogo` 를 켜 두면 됩니다.
+2026-12-26 에 npm 원본과 같은 파일인 것을 확인했습니다(SHA-256 `c46c8cf0ece6dbb2c827220ac3c4f530b839766b3f87ec604c6e4a4587f48cbd`).

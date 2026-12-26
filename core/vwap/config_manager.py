@@ -406,11 +406,11 @@ class VwapConfigManager:
     def set_run_state(cls, mode: str, running: bool, auto_stop: dict = None) -> bool:
         """(ADR-0016) 봇 한 개의 실행 상태(<mode>_is_running, <mode>_auto_stop)만 원자적으로 저장합니다.
 
-        - 대시보드 START/STOP(api_control)과 봇 스레드의 자동정지가 함께 씁니다. 쓰기 락 안에서
+        - 서버가 뜰 때의 옛 봇 정리(vwap_api.retire_old_bots)와 옛 봇의 자동정지가 함께 씁니다. 쓰기 락 안에서
           파일 원본 JSON 을 읽어 이 두 키만 바꾸므로, 다른 설정·다른 봇의 상태를 건드리지 않습니다
           (load_config 결과를 통째로 저장하면 .env 값이 섞이고, 손상 파일이면 기본값으로 덮어쓸 수 있음).
         - auto_stop: 자동정지 기록 {"reason_code", "text", "at"} 또는 None(기록 지움 — 사용자 START/STOP).
-        - 파일이 없으면 load_config 기본값에 반영해 새로 만듭니다(기존 api_control 동작과 동일).
+        - 파일이 없으면 load_config 기본값에 반영해 새로 만듭니다.
         - 파일을 읽지 못하면(손상·권한) 아무것도 쓰지 않고 False.
         Returns: 저장 성공 여부 (허용되지 않은 mode 면 False)
         """

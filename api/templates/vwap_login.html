@@ -225,7 +225,7 @@
             <p class="subtitle">보안 구역 - 관리자 비밀번호를 입력하십시오.</p>
         </div>
 
-        <form id="loginForm" onsubmit="handleLogin(event)">
+        <form id="loginForm">
             <div class="input-group">
                 <label for="password">Security Password</label>
                 <input type="password" id="password" placeholder="••••••••" required autocomplete="current-password">
@@ -240,7 +240,7 @@
         <p class="footer-text">S9 Butler Autonomous System © 2026</p>
     </div>
 
-    <script>
+    <script nonce="{{ csp_nonce() }}">
         // 다른 페이지에서 로그인 요구로 넘어온 경우(?next=...) 안내만 표시한다. next 값 자체는 서버가 검증해 이동시킨다.
         (function () {
             const next = new URLSearchParams(location.search).get('next');
@@ -252,6 +252,8 @@
 
         let lockUntil = 0;
         let lockTimer = null;
+
+        document.getElementById('loginForm').addEventListener('submit', handleLogin);
 
         async function handleLogin(event) {
             event.preventDefault();

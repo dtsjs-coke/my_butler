@@ -239,6 +239,27 @@ def test_upload():
         server = Server()
         check("20MB 상한 초과는 올리지 않음", run(server) == "failed" and not server.posts)
 
+    kept, gone = "data/trade_accounts/results/r_0123456789ab.json", "data/trade_accounts/trash/p_00000000-1790000000/ledger.jsonl"
+    write(kept, b'{"noise": "%s"}' % os.urandom(60_000).hex().encode())
+    write(gone, b"{}")
+    write("data/trade_accounts/real/ledger.jsonl", b"{}")
+    names = [relative for relative, _ in bs.collect_files()]
+    check("지운 가상 계좌는 백업하지 않음", gone not in names and kept in names and "data/trade_accounts/real/ledger.jsonl" in names, names)
+    reset_state()
+    with mock.patch.object(bs, "MAX_UPLOAD_BYTES", 30_000):
+        server = Server()
+        done = run(server)
+    inside = []
+    if done == "success":
+        with tarfile.open(fileobj=io.BytesIO(bs.decrypt_bytes(base64.b64decode(server.posts[-1][1]["data"]), PASSPHRASE))) as tar:
+            inside = tar.getnames()
+    check("저장한 백테스트 결과 때문에 상한을 넘으면 그것만 빼고 올림", done == "success" and kept not in inside and "data/cars.json" in inside
+          and "data/trade_accounts/real/ledger.jsonl" in inside, inside)
+    left = bs.get_status()["results_left_out"]
+    run(Server())
+    check("뺐다는 것을 상태로 알리고, 다 올리면 지움", left is True and bs.get_status()["results_left_out"] is False, left)
+    shutil.rmtree(os.path.join(ROOT, "data", "trade_accounts"))
+
 
 def test_skip_and_secrets():
     print("\n3. 설정 없음·비밀값")

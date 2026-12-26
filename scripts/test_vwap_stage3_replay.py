@@ -736,21 +736,6 @@ def test_r4_cleanup():
     finally:
         os.listdir = orig_ld
     check("list_job_ids 도 개행 꼬리 파일명 제외", ids == ["rp-20261008-060001-abcd"], str(ids))
-    # --- 7) _to_bool: 구/신 _cast_config_value 비교 ---
-    import api.vwap_api as vapi
-
-    def old_bool(v):                 # 변경 전(3단계 초기) 동작: 문자열은 "true" 만 True
-        return v if isinstance(v, bool) else str(v).lower() == "true"
-    strs = ["true", "True", "TRUE", "false", "False", "1", "0", "yes", "no", "y", "n", "on", "off", "", "t", "tru"]
-    diffs = [x for x in strs if vapi._cast_config_value("shadow_enabled", x) != old_bool(x)]
-    check("문자열 bool: 구/신 _cast_config_value 동일(true 만 True)", not diffs, str(diffs))
-    check("\"1\"/\"yes\"/\"on\"/\"y\" 는 False", not any(vapi._cast_config_value(k, v) for k in ("shadow_enabled", "use_adx_filter")
-                                                      for v in ("1", "yes", "on", "y", "Y", "ON")))
-    check("JSON bool 은 그대로, 숫자는 기존(bool(val)) 처리 유지",
-          vapi._cast_config_value("bars_store_enabled", True) is True and vapi._cast_config_value("bars_store_enabled", False) is False
-          and vapi._cast_config_value("shadow_enabled", 1) is True and vapi._cast_config_value("shadow_enabled", 0) is False)
-    check("use_*/discord_notify 키(접미어 분기)도 같은 규칙", vapi._cast_config_value("discord_notify", "On") is False
-          and vapi._cast_config_value("discord_notify", "TRUE") is True)
 
 
 # ---------------------------------------------------------------------------
@@ -946,138 +931,6 @@ def test_r3_result():
 
 
 # ---------------------------------------------------------------------------
-# T-A1
-# ---------------------------------------------------------------------------
-def test_a1_api():
-    print("\nT-A1. 리플레이 API (+ 설정 키 캐스팅)")
-    fresh_env()
-    from flask import Flask
-    import api.vwap_api as vapi
-    from core.vwap.crypto import VwapCrypto
-
-    app = Flask(__name__, template_folder=os.path.join(PROJECT_ROOT, "api", "templates"))
-    app.register_blueprint(vapi.vwap_bp, url_prefix="/vwap")
-    anon = app.test_client()
-    cli = app.test_client()
-    cli.set_cookie("vwap_session", VwapCrypto.generate_session_token("admin"))
-
-    # 설정: 임시 DATA_DIR 의 config 에 테스트용 REAL 설정 저장 (자격증명 비움 → mock)
-    VwapConfigManager.save_config(test_config(toss_client_id="", toss_client_secret="", toss_account_seq=""))
-
-    # 401
-    r1 = anon.post("/vwap/api/replay", json={"days": 5})
-    r2 = anon.get("/vwap/api/replay/rp-20261008-060000-aaaa")
-    r3 = anon.get("/vwap/api/replay/latest")
-    check("세션 없으면 401 (POST /replay, GET /replay/<id>, GET /replay/latest)",
-          (r1.status_code, r2.status_code, r3.status_code) == (401, 401, 401) and r1.get_json()["reason"] == "unauthorized")
-
-    # latest: 없음
-    r = cli.get("/vwap/api/replay/latest")
-    check("latest: 작업이 없으면 200 + job=null", r.status_code == 200 and r.get_json() == {"status": "success", "job": None})
-
-    # 404
-    r_a = cli.get("/vwap/api/replay/rp-20261008-060000-aaaa")
-    r_b = cli.get("/vwap/api/replay/..%5C..%5Cvwap_config")
-    r_c = cli.get("/vwap/api/replay/not-a-job")
-    check("없는 job_id / 형식이 틀린 job_id(경로 탈출 시도 포함) → 404", r_a.status_code == 404 and r_b.status_code == 404
-          and r_c.status_code == 404 and r_a.get_json()["reason"] == "not_found")
-
-    # 400
-    cases = [{"days": 0}, {"days": "abc"}, {"days": 1000}, {"days": 1.5}, {"interval": "1h"}, {"fee_roundtrip_pct": -1},
-             {"slippage_roundtrip_pct": "x"}, {"limit_fill_buffer_pct": 99}]
-    codes = [(cli.post("/vwap/api/replay", json=c).status_code, cli.post("/vwap/api/replay", json=c).get_json()) for c in cases]
-    check("잘못된 파라미터 8종 → 400 invalid_params + 한글 message",
-          all(c == 400 and j["status"] == "failed" and j["reason"] == "invalid_params" and j["message"] for c, j in codes), str(codes[:2]))
-    rl = cli.post("/vwap/api/replay", data="[1,2]", content_type="application/json")
-    check("본문이 JSON 객체가 아니면 400", rl.status_code == 400)
-
-    # 202 / 409 / GET (자식은 잠자는 프로세스로 대체: 네트워크·계산 없이 API 동작만 검증)
-    orig_spawn = replay._spawn_child
-    replay._spawn_child = make_spawn("import time; time.sleep(30)")
-    try:
-        ok = cli.post("/vwap/api/replay", json={"days": 5, "interval": "5m", "fee_roundtrip_pct": 0.3})
-        body = ok.get_json()
-        check("정상 요청 → 202 {status:accepted, job_id}", ok.status_code == 202 and body["status"] == "accepted"
-              and replay.JOB_ID_RE.match(body["job_id"]) is not None, str(body))
-        jid = body["job_id"]
-        dup = cli.post("/vwap/api/replay", json={"days": 5})
-        check("실행 중 재요청 → 409 {status:failed, reason:job_running, job_id=실행 중 작업}", dup.status_code == 409
-              and dup.get_json() == {"status": "failed", "reason": "job_running", "job_id": jid}, str(dup.get_json()))
-        g = cli.get(f"/vwap/api/replay/{jid}")
-        gj = g.get_json()
-        check("GET /replay/<id> → 200 success + job(state queued/running, params.ticker, 비용, 스냅샷, result=null)",
-              g.status_code == 200 and gj["status"] == "success" and gj["job"]["state"] in ("queued", "running")
-              and gj["job"]["params"]["ticker"] == "TEST" and gj["job"]["params"]["fee_roundtrip_pct"] == 0.3
-              and gj["job"]["params"]["days"] == 5 and gj["job"]["result"] is None
-              and set(gj["job"]) >= {"job_id", "state", "progress", "stage", "message", "error", "created_at", "started_at",
-                                     "finished_at", "elapsed_sec", "params", "result"}, str(gj)[:300])
-        check("응답에 내부 필드·비밀값 없음", not any(k in gj["job"] for k in replay._INTERNAL_KEYS)
-              and "toss_client_secret" not in json.dumps(gj) and "admin_password" not in json.dumps(gj))
-        # 타임아웃 설정 반영: replay_timeout_sec 를 15 로 저장 → 다음 작업 상태 파일의 timeout 은 설정값
-        for p in replay._procs.values():
-            p.kill()
-        replay._procs.clear()
-        replay.recover_on_startup()
-    finally:
-        replay._spawn_child = orig_spawn
-
-    # latest: done 작업 하나 만들어 두고 조회
-    done_id = "rp-20261008-070000-abcd"
-    replay.write_job({"job_id": done_id, "state": "done", "progress": 100, "stage": "done", "message": "완료", "error": None,
-                      "created_at": "2026-10-08 07:00:00", "started_at": None, "finished_at": None, "elapsed_sec": 1.0,
-                      "params": {"ticker": "TEST"}, "result": {"summary": {"trades": 0}}, "created_ts": 1.0, "finished_ts": 2.0})
-    lj = cli.get("/vwap/api/replay/latest").get_json()
-    check("latest: 가장 최근 done 작업 반환(실패 작업은 건너뜀)", lj["status"] == "success" and lj["job"]["job_id"] == done_id
-          and lj["job"]["result"] == {"summary": {"trades": 0}})
-
-    # replay_timeout_sec 설정이 작업에 반영되는지
-    cli.post("/vwap/api/config", json={"replay_timeout_sec": 45})
-    replay._spawn_child = make_spawn("import time; time.sleep(30)")
-    try:
-        ok = cli.post("/vwap/api/replay", json={"days": 3})
-        raw = replay.read_job(ok.get_json()["job_id"])
-        check("replay_timeout_sec 설정(45초)이 작업의 제한시간으로 사용됨", raw["timeout_sec"] == 45.0, str(raw["timeout_sec"]))
-    finally:
-        for p in replay._procs.values():
-            p.kill()
-        replay._spawn_child = orig_spawn
-
-    # --- 설정 키 캐스팅 ---
-    def post_cfg(d):
-        return cli.post("/vwap/api/config", json=d)
-
-    rr = post_cfg({"shadow_enabled": "False", "bars_store_enabled": "false", "shadow_fee_roundtrip_pct": "0.3",
-                   "shadow_price_tolerance_pct": 0.1, "replay_timeout_sec": "120"})
-    saved = json.load(open(cm.CONFIG_PATH, encoding="utf-8"))
-    check("3단계 설정 저장: bool 문자열 'False'/'false' → JSON false(문자열 아님)", rr.status_code == 200
-          and saved["shadow_enabled"] is False and saved["bars_store_enabled"] is False, str((saved["shadow_enabled"], saved["bars_store_enabled"])))
-    check("3단계 설정 저장: 숫자 캐스팅(float/int)", saved["shadow_fee_roundtrip_pct"] == 0.3 and isinstance(saved["shadow_fee_roundtrip_pct"], float)
-          and saved["shadow_price_tolerance_pct"] == 0.1 and saved["replay_timeout_sec"] == 120 and isinstance(saved["replay_timeout_sec"], int))
-    post_cfg({"shadow_enabled": "true", "bars_store_enabled": True})
-    saved = json.load(open(cm.CONFIG_PATH, encoding="utf-8"))
-    check("'true'/True → true", saved["shadow_enabled"] is True and saved["bars_store_enabled"] is True)
-    check("load_config 로 읽어도 bool/숫자 타입 유지", isinstance(VwapConfigManager.load_config()["shadow_enabled"], bool)
-          and VwapConfigManager.load_config()["replay_timeout_sec"] == 120)
-    bad_cfgs = [{"replay_timeout_sec": "abc"}, {"replay_timeout_sec": 5}, {"replay_timeout_sec": 99999}, {"replay_timeout_sec": 30.5},
-                {"shadow_fee_roundtrip_pct": "x"}, {"shadow_price_tolerance_pct": -1}, {"shadow_fee_roundtrip_pct": 50}]
-    before = open(cm.CONFIG_PATH, "rb").read()
-    codes = [post_cfg(c).status_code for c in bad_cfgs]
-    check("잘못된 3단계 설정 값 7종 → 400, 설정 파일은 바뀌지 않음", codes == [400] * 7 and open(cm.CONFIG_PATH, "rb").read() == before, str(codes))
-    # 기존 키 동작 불변
-    post_cfg({"real_use_adx_filter": "False", "real_n_percent": "0.7", "real_adx_period": "10", "real_discord_notify": "false",
-              "real_ticker": "AAPL", "unknown_key": "x"})
-    saved = json.load(open(cm.CONFIG_PATH, encoding="utf-8"))
-    check("기존 키 캐스팅 불변(bool 'False'→false, float, int, str) + 허용 목록 밖 키 무시",
-          saved["real_use_adx_filter"] is False and saved["real_n_percent"] == 0.7 and saved["real_adx_period"] == 10
-          and saved["real_discord_notify"] is False and saved["real_ticker"] == "AAPL" and "unknown_key" not in saved)
-    # 모든 bool 계열 키에 'False' 문자열이 저장되지 않음(전수)
-    str_bools = [k for k, v in saved.items() if v in ("False", "True", "false", "true")]
-    check("저장된 설정에 'False'/'True' 문자열 값이 하나도 없음", not str_bools, str(str_bools))
-
-
-# ---------------------------------------------------------------------------
-# T-PERF
-# ---------------------------------------------------------------------------
 def test_perf():
     print("\nT-PERF. 1분봉 2만 봉 상당 리플레이 (자식 프로세스 실측)")
     ASOF = D(2026, 10, 21, 6, 0)
@@ -1112,7 +965,7 @@ def main():
     print("=" * 70)
     print(" VWAP 3단계 JR-2 — 리플레이 검증 (네트워크 없음, 임시 DATA_DIR: %s)" % TMP)
     print("=" * 70)
-    tests = [test_r1_bar_source, test_r2_jobs, test_r4_cleanup, test_r3_result, test_a1_api, test_perf]
+    tests = [test_r1_bar_source, test_r2_jobs, test_r4_cleanup, test_r3_result, test_perf]
     for fn in tests:
         try:
             fn()

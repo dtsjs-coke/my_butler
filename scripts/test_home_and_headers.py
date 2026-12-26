@@ -3,6 +3,7 @@
 
 실행:  python scripts/test_home_and_headers.py
 """
+import io
 import os
 import re
 import shutil
@@ -44,6 +45,9 @@ conf.QUEUE_FILE = os.path.join(TMP, "reservations.json")
 import api.flask_app as fa  # noqa: E402
 from core import backup_service, car_manager, card_manager, liquor_manager  # noqa: E402
 from core.subscription import service as subscription_service  # noqa: E402
+from core.trading import status as trading_status  # noqa: E402
+from core.trading.accounts import AccountStore  # noqa: E402
+from core.trading.paper_runner import PaperHub  # noqa: E402
 from core.vwap.crypto import VwapCrypto  # noqa: E402
 
 car_manager.CARS_FILE = os.path.join(TMP, "cars.json")
@@ -54,6 +58,7 @@ subscription_service.SUBSCRIPTIONS_FILE = os.path.join(TMP, "subscriptions.yaml"
 backup_service.STATE_FILE = os.path.join(TMP, "backup_state.json")
 liquor_manager.LIQUOR_FILE = os.path.join(TMP, "liquor_purchases.json")
 liquor_manager.BACKUP_FILE = os.path.join(TMP, "liquor_purchases.bak.json")
+trading_status._hub = PaperHub(AccountStore(os.path.join(TMP, "trade_accounts")))
 check = h.check
 
 
@@ -109,8 +114,21 @@ def test_permissions():
     check("차 예약 · 카드 만료 표시", [i["nickname"] for i in data["car"]["items"]] == ["시험차"]
           and [i["name"] for i in data["card"]["items"]] == ["시험카드"], (data["car"], data["card"]))
     check("구독은 30일 안만", [i["name"] for i in data["subscription"]["items"]] == ["곧끝남"], data["subscription"])
-    check("봇은 실거래+가상 3개", [i["name"] for i in data["bot"]["items"]] == ["실거래", "가상 1", "가상 2", "가상 3"]
-          and not any(i["running"] for i in data["bot"]["items"]), data["bot"])
+    check("계좌가 없고 멈춘 기록도 없으면 줄 없음", data["bot"]["items"] == [], data["bot"])
+    from api import vwap_api
+    from core.trading import status as trading_status
+    halted = {**vwap_api.VwapConfigManager.load_config(), "real_auto_stop": {"at": "2026-12-23 23:10:00", "text": "하루 손실 한도에 닿음"}}
+    with mock.patch.object(vwap_api.VwapConfigManager, "load_config", return_value=halted):
+        items = admin().get("/api/home_summary").get_json()["bot"]["items"]
+        with mock.patch.object(trading_status, "home_items", side_effect=OSError("x")):
+            broken = admin().get("/api/home_summary").get_json()["bot"]["items"]
+        with mock.patch.object(trading_status.get_live().store, "exists", return_value=True):
+            replaced = admin().get("/api/home_summary").get_json()["bot"]["items"]
+    check("새 실제 계좌가 없으면 예전 실거래가 멈춘 까닭 한 줄",
+          [(i["name"], i["running"], i["auto_stopped"], i["reason"]) for i in items]
+          == [("예전 실거래", False, True, "하루 손실 한도에 닿음")], items)
+    check("새 계좌를 읽지 못해도 그 줄은 남음", [i["name"] for i in broken] == ["예전 실거래", "주식 계좌"], broken)
+    check("새 실제 계좌가 있으면 예전 줄 없음", "예전 실거래" not in [i["name"] for i in replaced], replaced)
     with mock.patch.object(car_manager, "collect_alert_items", side_effect=ValueError("x")):
         data = admin().get("/api/home_summary").get_json()
     check("한 항목이 실패해도 나머지는 옴", data["car"]["ok"] is False and data["card"]["ok"] and data["bot"]["ok"], data)
@@ -150,9 +168,95 @@ def test_headers():
     check("API 500 은 JSON", r.status_code == 500 and r.get_json()["reason"] == "server_error")
 
 
+def test_class_names():
+    print("\n2-2. 화면 코드")
+    folder, bad = os.path.join(PROJECT_ROOT, "api"), []
+    for base, _dirs, names in os.walk(folder):
+        for name in names:
+            if name.endswith((".html", ".js")) and "vendor" not in base:
+                with open(os.path.join(base, name), encoding="utf-8") as f:
+                    bad += [(name, m.group(0)) for m in re.finditer(r"classList\.(?:add|remove|toggle)\(\s*'[^']* [^']*'", f.read())]
+    check("classList 에 빈칸이 든 이름을 넣지 않음(브라우저가 오류를 내고 그 뒤가 실행되지 않음)", not bad, bad)
+
+
+def test_request_size():
+    print("\n2-1. 요청 크기 상한")
+    big = b'{"name": "' + b"x" * (1 << 20) + b'"}'
+    r = admin().post("/api/liquor_purchases", data=big, content_type="application/json")
+    check("큰 요청은 읽지 않고 413", r.status_code == 413 and (r.get_json(silent=True) or {}).get("reason") == "too_large", r.status_code)
+    body = io.BytesIO(big)
+    r = admin().post("/api/liquor_purchases", input_stream=body, content_type="application/json", headers={"Transfer-Encoding": "chunked"},
+                     environ_overrides={"wsgi.input_terminated": True})
+    check("길이를 알리지 않으면 1MB 까지만 읽고 거절", r.status_code == 400 and body.tell() == 1 << 20 < len(big), (r.status_code, body.tell()))
+
+    def upload(size):
+        content = ("날짜,이름\n" + "2026-01-01,a\n" * (size // 13)).encode()
+        return admin().post("/api/liquor_purchases/import", data={"file": (io.BytesIO(content), "a.csv"), "dry_run": "true"})
+    check("주류 파일은 2MB 까지 받음", upload(1_900_000).status_code in (200, 400))
+    over = [upload(size) for size in (2_100_000, 4_000_000)]
+    check("넘으면 파일이 크다고 답함", all(x.status_code == 413 and x.get_json()["reason"] == "file_too_large" for x in over), [x.status_code for x in over])
+
+
+def test_stock_pages():
+    print("\n2-1. 주식 화면의 주소와 바깥 주소 허용")
+
+    def policy(response):
+        return response.headers.get("Content-Security-Policy", "")
+
+    for path in ("/vwap/paper", "/vwap/help", "/vwap/real", "/vwap/legacy"):
+        r = anon().get(path)
+        check(f"{path}: 비로그인은 로그인으로", r.status_code == 302
+              and r.headers["Location"].endswith(f"/vwap/?next={path}"), str(r.headers.get("Location")))
+    r = anon().get("/vwap/")
+    check("/vwap/ 비로그인: 로그인 화면, 바깥 주소 없음", r.status_code == 200 and "https://" not in policy(r), policy(r))
+    for path in ("/vwap/", "/vwap/paper", "/vwap/lab", "/vwap/help"):
+        r = admin().get(path)
+        check(f"{path}: 새 화면 200, 바깥 주소 없음", r.status_code == 200 and "https://" not in policy(r)
+              and "s3.tradingview.com" not in r.get_data(as_text=True), policy(r))
+        check(f"{path}: 왼쪽 메뉴 '자동매매' 강조",
+              re.findall(r'<a href="([^"]+)" aria-current="page"', r.get_data(as_text=True)) == ["/vwap/"])
+    r = admin().get("/vwap/legacy")
+    check("/vwap/legacy: 로그인 뒤에는 새 실거래 화면으로", r.status_code == 302 and r.headers["Location"].endswith("/vwap/real")
+          and "tradingview" not in policy(r), (r.status_code, r.headers.get("Location")))
+
+
+def test_strict_scripts():
+    print("\n2-2. 화면에 적힌 스크립트는 nonce 가 붙은 것만 실행")
+
+    def policy(response):
+        return response.headers.get("Content-Security-Policy", "")
+
+    strict = [("/vwap/", anon())] + [(path, admin()) for path in sorted(fa.STRICT_SCRIPT_PAGES)]
+    for path, client in strict:
+        r = client.get(path)
+        html, scripts = r.get_data(as_text=True), policy(r).split(";")[0]
+        nonces = re.findall(r"'nonce-([^']+)'", scripts)
+        check(f"{path}: unsafe-inline 없이 nonce 하나", r.status_code == 200 and "unsafe" not in scripts and len(nonces) == 1
+              and len(nonces[0]) >= 20, scripts)
+        bare = [t for t in re.findall(r"<script[^>]*>", html) if "src=" not in t and t != f'<script nonce="{nonces[0]}">']
+        check(f"{path}: 적힌 스크립트에 모두 이 응답의 nonce", not bare and html.count("<script nonce=") >= 1, bare)
+        found = re.findall(r"<[^<>]*\son[a-z]+\s*=\s*[\"'][^<>]*>|(?:href|src|action)=[\"']\s*javascript:", html, re.I)
+        check(f"{path}: onclick 같은 속성 없음", not found, found[:3])
+        check(f"{path}: 요청마다 다른 값", nonces[0] not in policy(client.get(path)))
+    for name in os.listdir(os.path.join(PROJECT_ROOT, "api", "static", "trading")):
+        if name.endswith(".js"):
+            with open(os.path.join(PROJECT_ROOT, "api", "static", "trading", name), encoding="utf-8") as f:
+                found = re.findall(r"\son[a-z]+\s*=\s*\\?[\"'][^\n]{0,40}|<script|setAttribute\(\s*[\"']on[a-z]+|javascript:", f.read())
+            check(f"{name}: 화면에 코드를 적어 넣지 않음", not found, found[:3])
+    for path, client in (("/", anon()), ("/news", anon()), ("/liquor", anon()), ("/car", admin()), ("/card", admin())):
+        scripts = policy(client.get(path)).split(";")[0]        # nonce 가 함께 있으면 브라우저가 unsafe-inline 을 무시해 이 화면들이 멈춤
+        check(f"{path}: 속성에 코드를 적는 화면은 그대로", "'unsafe-inline'" in scripts and "nonce" not in scripts, scripts)
+    with open(os.path.join(TEMPLATES, "base.html"), encoding="utf-8") as f:
+        source = f.read()
+    used = set(re.findall(r'data-click="([^"]+)"', source))
+    listed = set(re.findall(r"'(\w+)'", re.search(r"const CLICKS = \[([^\]]+)\]", source).group(1)))
+    lost = [n for n in used if not re.search(rf"function {n}\(|window\.{n} = ", source)]
+    check("누르는 이름이 모두 목록에 있고 함수도 있음", used and used == listed and not lost, (used ^ listed, lost))
+
+
 def test_templates():
     print("\n3. 화면 틀")
-    allowed = ("https://cdnjs.cloudflare.com/", "https://s3.tradingview.com/")
+    allowed = ("https://cdnjs.cloudflare.com/",)
     vendor_dir = os.path.join(PROJECT_ROOT, "api", "static", "vendor")
     external, missing = [], []
     for name in os.listdir(TEMPLATES):
@@ -195,7 +299,7 @@ def test_templates():
 
 def main():
     seed()
-    for fn in (test_permissions, test_headers, test_templates):
+    for fn in (test_permissions, test_headers, test_request_size, test_class_names, test_stock_pages, test_strict_scripts, test_templates):
         try:
             fn()
         except Exception:

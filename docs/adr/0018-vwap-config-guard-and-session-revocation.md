@@ -11,7 +11,7 @@
   - `api/vwap_api.py`: `api_config`, `_start_bot`, `vwap_login`, `vwap_logout`, 승률
   - `core/vwap/crypto.py`, `core/vwap/config_manager.py`, `core/vwap/trade_metrics.py`, `api/templates/vwap_dashboard.html`
   - `scripts/test_vwap_config_guard.py`, `scripts/test_session_revoke.py`(신규)
-- **관련 커밋**: (커밋 후 기입)
+- **관련 커밋**: `461b4e8`
 
 ---
 

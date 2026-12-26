@@ -11,6 +11,7 @@ import os
 import re
 import sys
 import tarfile
+import time
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
@@ -74,10 +75,31 @@ def stop_bots_in_restored_config(target):
     return f"vwap_config.json 의 봇 가동 표시를 false 로 바꿨습니다: {', '.join(changed)}"
 
 
+def stop_accounts_in_restored_data(target):
+    """복원한 매매 계좌(trade_accounts/*/run.json)를 모두 끄고 자동 정지로 둡니다. 알릴 문구(계좌가 없으면 None).
+
+    읽을 수 없는 표시 파일도 꺼진 것으로 새로 씁니다. 백업 뒤의 거래가 빠져 있으므로 사용자가 확인하고 켜야 합니다.
+    """
+    root = os.path.join(target, "data", "trade_accounts")
+    if not os.path.isdir(root):
+        return None
+    count = 0
+    for name in sorted(os.listdir(root)):
+        if not os.path.isfile(os.path.join(root, name, "account.json")):
+            continue
+        run = {"running": False, "buy_paused": False, "sell_now": [], "stop_when_flat": False,
+               "auto_stop": {"code": "RESTORED", "text": "백업에서 복원한 계좌입니다. 잔고와 거래 기록을 확인한 뒤 켜 주세요.",
+                             "at": int(time.time())}}
+        with open(os.path.join(root, name, "run.json"), "w", encoding="utf-8") as f:
+            json.dump(run, f, ensure_ascii=False)
+        count += 1
+    return f"매매 계좌 {count}개를 모두 꺼 두었습니다. 화면에서 확인한 뒤 켜 주세요." if count else None
+
+
 def restore(backup_path, destination, passphrase):
     """복원한 파일 수. 문제가 있으면 BackupError 이며 아무 것도 쓰지 않습니다.
 
-    복원한 vwap_config.json 의 봇 가동 표시는 모두 끕니다.
+    복원한 vwap_config.json 의 봇 가동 표시와 매매 계좌는 모두 끕니다.
     """
     target = _check_destination(destination)
     with open(backup_path, "rb") as f:
@@ -94,9 +116,9 @@ def restore(backup_path, destination, passphrase):
                     out.write(tar.extractfile(member).read())
     except (tarfile.TarError, EOFError):
         raise BackupError("압축 내용을 읽지 못했습니다.") from None
-    notice = stop_bots_in_restored_config(target)
-    if notice:
-        print(notice)
+    for notice in (stop_bots_in_restored_config(target), stop_accounts_in_restored_data(target)):
+        if notice:
+            print(notice)
     return len(members)
 
 

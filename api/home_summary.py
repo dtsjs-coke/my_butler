@@ -8,6 +8,7 @@ from datetime import datetime
 
 from core import car_manager, card_manager
 from core.subscription import service as subscription_service
+from core.vwap.config_manager import VwapConfigManager
 
 SUBSCRIPTION_AHEAD_DAYS = 30
 SUBSCRIPTION_PAST_DAYS = 3
@@ -64,16 +65,24 @@ def _subscription_items():
 
 
 def _bot_items():
-    from api import vwap_api
-
-    bots = [("실거래", vwap_api.real_bot)]
-    bots += [(f"가상 {mode[-1]}", bot) for mode, bot in vwap_api.virtual_bots.items()]
     items = []
-    for name, bot in bots:
-        status = bot.get_status()
-        running = bool(bot.running)
-        items.append({"name": name, "running": running,
-                      "reason": "" if running else str(status.get("reason_text") or "")})
+    try:
+        from core.trading.status import home_items
+        items = home_items()
+    except Exception as e:  # noqa: BLE001  계좌를 읽지 못해도 예전 실거래가 멈춘 것은 보여야 합니다
+        print(f"[Home] 주식 계좌 요약 실패: {type(e).__name__}")
+        items.append({"name": "주식 계좌", "running": False, "auto_stopped": False, "reason": "상태를 읽지 못했습니다."})
+    # 새 실제 계좌를 만들기 전에는, 예전 실거래가 멈춘 기록이 남아 있으면 한 줄 보여 줍니다
+    halted = VwapConfigManager.load_config().get("real_auto_stop")
+    if halted:
+        try:
+            from core.trading.status import get_live
+            replaced = get_live().store.exists()
+        except Exception:  # noqa: BLE001  모르면 보여 주는 쪽을 고릅니다
+            replaced = False
+        if not replaced:
+            items.insert(0, {"name": "예전 실거래", "running": False, "auto_stopped": True,
+                             "reason": str(halted.get("text") or "") if isinstance(halted, dict) else ""})
     return items
 
 

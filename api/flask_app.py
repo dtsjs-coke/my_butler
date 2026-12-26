@@ -2,7 +2,9 @@ import os
 import asyncio
 import time
 import json
-from flask import Flask, render_template, request, jsonify
+import secrets
+from flask import Flask, g, render_template, request, jsonify
+from werkzeug.exceptions import RequestEntityTooLarge
 from dotenv import load_dotenv
 
 # .env 로드 추가
@@ -25,17 +27,24 @@ from SRT.passenger import Adult, Child, Senior, Disability1To3
 from SRT import SeatType
 
 app = Flask(__name__)
+app.config['MAX_CONTENT_LENGTH'] = 1024 * 1024      # 요청 본문의 상한. 파일을 받는 곳(주류 목록, 카드 서류)은 그 안에서 따로 정합니다
 from api.vwap_api import vwap_bp, admin_required
 app.register_blueprint(vwap_bp, url_prefix='/vwap')
 from api.car_api import car_bp  # 내 차 관리(/car, /api/cars*) — 전부 admin 세션 필요 (ADR-0013)
 app.register_blueprint(car_bp)
 from api.card_api import card_bp  # 카드 관리(/card, /api/cards*, /api/card_*) — 전부 admin 세션 필요 (ADR-0015)
 app.register_blueprint(card_bp)
+from api.principles import principles_bp  # 판단 원리(/principles) — 로그인 없이, 고정 예시만 (ADR-0023)
+app.register_blueprint(principles_bp)
+from api.trading_api import trading_api_bp  # 새 주식 API(/vwap/api/trading/*) — 전부 admin 세션 필요
+app.register_blueprint(trading_api_bp)
+from api.trading_pages import trading_pages_bp  # 새 주식 화면(/vwap/lab)
+app.register_blueprint(trading_pages_bp)
 discord_client = None
 CHAT_CHANNEL_ID = int(os.getenv("CHAT_CHANNEL_ID", 0))
 # (ADR-0011) 인증 경계. API 토큰(BUTLER_API_TOKEN)은 요청 시점에 .env 에서 읽고 기본값이 없다(fail-closed).
 # 토큰은 템플릿에 넘기지 않는다 — 브라우저는 admin 세션 쿠키(vwap_session)로 인증한다.
-# 로그인 없이 열리는 페이지: /, /trains, /settlement, /liquor, /news, 그리고 GET /api/system_status
+# 로그인 없이 열리는 페이지: /, /trains, /settlement, /liquor, /news, /principles, 그리고 GET /api/system_status
 # (사용자 결정 2026-10-07, 2026-10-08 공개 범위 변경: / · /trains · system_status 추가 공개).
 # 로그인 필요: SRT 큐 조회·삭제·예매 API, 키워드 API, 주류 쓰기, VWAP 전체.
 from api.auth import session_or_token, token_only, local_send_only, page_login_required, has_admin_session
@@ -44,11 +53,21 @@ from api.home_summary import build_summary
 # ---------------------------------------------------------------------------
 # 응답 헤더 · 오류 화면
 # ---------------------------------------------------------------------------
-# 외부 스크립트는 정산(cdnjs)과 자동매매 차트(tradingview)만 허용합니다. 나머지는 api/static/vendor 에서 제공합니다.
-CONTENT_SECURITY_POLICY = (
-    "script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://s3.tradingview.com; "
-    "object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
-)
+# 스크립트는 api/static 에서 제공합니다. 외부 주소는 그것을 쓰는 화면의 응답에만 더합니다.
+EXTRA_SCRIPT_SOURCES = {
+    '/settlement': ' https://cdnjs.cloudflare.com',
+}
+EXTRA_DIRECTIVES = {'/principles': "; connect-src 'none'"}      # 공개 예시 화면은 통신하지 않음
+# 화면에 적힌 스크립트는 이 응답의 nonce 가 붙은 것만 실행합니다. 이 화면들에는 onclick 같은 속성과 nonce 없는 <script> 를 적지 않습니다.
+STRICT_SCRIPT_PAGES = {'/principles', '/vwap/', '/vwap/paper', '/vwap/real', '/vwap/lab', '/vwap/help'}
+
+
+def content_security_policy(path, nonce=None):
+    inline = f"'nonce-{nonce}'" if nonce and path in STRICT_SCRIPT_PAGES else "" if path in STRICT_SCRIPT_PAGES else "'unsafe-inline'"
+    return (
+        f"script-src 'self' {inline}{EXTRA_SCRIPT_SOURCES.get(path, '')}; "
+        f"object-src 'none'; base-uri 'self'; frame-ancestors 'none'{EXTRA_DIRECTIVES.get(path, '')}"
+    )
 # JSON 으로 답하는 경로 (화면이 아닌 곳의 404·500)
 API_PATH_PREFIXES = ('/api/', '/vwap/api/', '/vwap/login', '/vwap/logout', '/subscriptions', '/users', '/send')
 
@@ -58,7 +77,7 @@ def set_response_headers(response):
     response.headers['X-Content-Type-Options'] = 'nosniff'
     response.headers['Referrer-Policy'] = 'same-origin'
     response.headers['X-Frame-Options'] = 'DENY'
-    response.headers['Content-Security-Policy'] = CONTENT_SECURITY_POLICY
+    response.headers['Content-Security-Policy'] = content_security_policy(request.path, g.get('csp_nonce'))
     if request.path.startswith('/static/vendor/') and response.status_code in (200, 304):
         # 파일 이름에 버전이 있으므로 길게 캐시
         response.headers['Cache-Control'] = 'public, max-age=31536000, immutable'
@@ -79,15 +98,28 @@ def handle_not_found(error):
                            "주소가 잘못되었거나 없어진 페이지입니다.")
 
 
+@app.errorhandler(413)
+def handle_too_large(error):
+    return _error_response(413, "too_large", "보낸 내용이 너무 큽니다",
+                           "보낸 내용이 너무 커서 받지 않았습니다. 줄여서 다시 보내 주세요.")
+
+
 @app.errorhandler(500)
 def handle_server_error(error):
     return _error_response(500, "server_error", "처리 중 문제가 생겼습니다",
                            "잠시 후 다시 시도해 주세요. 계속되면 서버 로그를 확인해 주세요.")
 
 
+def csp_nonce():
+    """이 응답의 <script nonce="…"> 에 적는 값. 요청마다 새로 만듭니다."""
+    if 'csp_nonce' not in g:
+        g.csp_nonce = secrets.token_urlsafe(16)
+    return g.csp_nonce
+
+
 @app.context_processor
-def inject_menu_flags():
-    return {"srt_enabled": SRT_ENABLED}
+def inject_template_values():
+    return {"srt_enabled": SRT_ENABLED, "csp_nonce": csp_nonce}
 
 
 @app.route('/api/session')
@@ -659,7 +691,12 @@ LIQUOR_IMPORT_MAX_BYTES = 2 * 1024 * 1024  # 2MB 상한 (설계 문서 4-8)
 @app.route('/api/liquor_purchases/import', methods=['POST'])
 @admin_required
 def import_liquor_purchases():
-    file = request.files.get('file')
+    too_large = jsonify({"status": "failed", "reason": "file_too_large", "message": "파일이 너무 큽니다. 2MB 이하로 올려 주세요."}), 413
+    request.max_content_length = LIQUOR_IMPORT_MAX_BYTES + 64 * 1024     # 파일 + 폼 여유
+    try:
+        file = request.files.get('file')
+    except RequestEntityTooLarge:
+        return too_large
     if not file or not file.filename:
         return jsonify({"status": "failed", "reason": "missing_file"}), 400
 
@@ -669,7 +706,7 @@ def import_liquor_purchases():
 
     file_bytes = file.read()
     if len(file_bytes) > LIQUOR_IMPORT_MAX_BYTES:
-        return jsonify({"status": "failed", "reason": "file_too_large"}), 413
+        return too_large
 
     dry_run = request.form.get('dry_run', 'true') == 'true'
     mode = request.form.get('mode', 'append')

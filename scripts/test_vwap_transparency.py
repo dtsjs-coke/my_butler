@@ -6,8 +6,7 @@ VWAP 봇 관측성(2단계) 검증 스크립트 — 네트워크/실제 Discord 
   2. 봇 단계 사유 — WAIT_START_TIME / BUDGET_SHORT / DAILY_LOSS_STOP / DATA_UNAVAILABLE / BOT_STOPPED
   3. SIGNAL_CHANGE 중복 억제 (변화가 있을 때만 기록)
   4. 이벤트 JSONL — 기록/최신순 조회/type 필터/손상 줄 무시/회전(.1)/쓰기 실패 무해/동시 쓰기
-  5. GET /vwap/api/events (Flask test client, 세션 검증 mock) — 인증, limit 상한, types, mode 검증
-  6. GET /vwap/api/status 신규 필드 + trades 목록의 신규 필드, POST config 의 discord_notify 저장
+  5. Discord 알림 설정 기본값
   7. 거래 레코드 slippage 부호(불리하면 +), holding_minutes, reason_code/filters/config_snapshot
   8. Discord 알림 — mock 전송 함수 호출 횟수, 60초 중복 억제, 가상봇 기본 OFF, 설정 OFF, 연속 실패 1회, 전송 예외 무해
   9. 운영 data/ 해시 전후 동일
@@ -319,83 +318,11 @@ def test_event_file():
 
 
 # ---------------------------------------------------------------------------
-def make_client():
-    from flask import Flask
-    import api.vwap_api as vapi
-    app = Flask("vwap_test")
-    app.register_blueprint(vapi.vwap_bp, url_prefix="/vwap")
-    return app.test_client(), vapi
-
-
-def test_api():
-    print("\n5~6. [API] /vwap/api/events, /vwap/api/status, /vwap/api/config")
-    use_sender(SenderMock())
-    h.reset_data_dir()
-    cfg = make_config("real")
-    cfg["toss_client_id"] = ""; cfg["toss_client_secret"] = ""; cfg["toss_account_seq"] = ""
-    fake = FakeTossBroker("", "", "")
-    from core.vwap.crypto import VwapCrypto
-    orig_verify = VwapCrypto.verify_session_token
-    with Patched(cfg, fake):
-        client, vapi = make_client()
-        r = client.get("/vwap/api/events?mode=REAL")
-        check("세션 없으면 401 (admin_required 적용)", r.status_code == 401)
-        VwapCrypto.verify_session_token = classmethod(lambda cls, token, max_age_seconds=86400: True)
-        try:
-            for i in range(600):
-                ev.append_event("REAL", "FILL" if i % 3 == 0 else "SIGNAL_CHANGE", "info", "", f"m{i}", {"i": i})
-            r = client.get("/vwap/api/events?mode=REAL")
-            j = r.get_json()
-            check("기본 limit 100, 최신순", r.status_code == 200 and j["status"] == "success" and len(j["events"]) == 100
-                  and j["events"][0]["data"]["i"] == 599)
-            j = client.get("/vwap/api/events?mode=REAL&limit=100000").get_json()
-            check("limit 상한 500", len(j["events"]) == 500)
-            j = client.get("/vwap/api/events?mode=REAL&limit=5&types=FILL").get_json()
-            check("types=FILL 필터", len(j["events"]) == 5 and all(e["type"] == "FILL" for e in j["events"]))
-            j = client.get("/vwap/api/events?mode=real&limit=abc").get_json()
-            check("limit 파싱 실패 → 기본 100, mode 소문자 허용", len(j["events"]) == 100 and j["mode"] == "REAL")
-            r = client.get("/vwap/api/events?mode=HACK")
-            check("잘못된 mode → 400", r.status_code == 400)
-            j = client.get("/vwap/api/events?mode=VIRTUAL_2").get_json()
-            check("이벤트 없는 모드 → 빈 목록", j["status"] == "success" and j["events"] == [])
-
-            # status: 가상봇 1주기 + 체결 → trades 신규 필드
-            h.reset_data_dir()
-            vbot = vapi.virtual_bots["VIRTUAL_1"]
-            vbot.virtual_broker = None
-            vbot.running = True
-            vcfg = make_config("virtual_1")
-            vcfg["toss_client_id"] = ""; vcfg["toss_client_secret"] = ""
-            with Patched(vcfg, fake):
-                fake.candles = make_candles([100.0] * 30 + [98.0]); vbot._loop_step()
-                bp = vbot.virtual_broker.open_orders[0]["price"]
-                fake.candles = make_candles([100.0] * 30 + [98.0, 98.0], last_low=bp - 0.5); vbot._loop_step()
-                j = client.get("/vwap/api/status").get_json()
-            vbot.running = False
-            need = ["reason_code", "reason_text", "filters", "stop_loss_price", "adx", "rsi", "waiting_for_start",
-                    "entry_price", "position_qty"]
-            rb = j["real_bot"]
-            check("status.real_bot 신규 필드 + BOT_STOPPED", all(k in rb for k in need) and rb["reason_code"] == "BOT_STOPPED",
-                  str([k for k in need if k not in rb]))
-            v1 = j["virtual_bots"]["VIRTUAL_1"]
-            check("status.virtual_bots.VIRTUAL_1 (가동 중) 신규 필드 + 보유 반영",
-                  all(k in v1 for k in need) and v1["position_qty"] > 0 and v1["entry_price"] > 0, f"{v1.get('reason_code')} qty={v1.get('position_qty')}")
-            rt = j["metrics"]["virtual_1"]["recent_trades"]
-            tf = ["slippage", "slippage_pct", "holding_minutes", "reason_code", "filters", "config_snapshot"]
-            check("status trades 목록이 신규 필드를 그대로 내려줌", rt and all(k in rt[-1] for k in tf)
-                  and rt[-1]["reason_code"] == "BUY_ARMED" and rt[-1]["config_snapshot"].get("n_percent") == 1.0,
-                  str({k: rt[-1].get(k) for k in tf}) if rt else "없음")
-
-            # config POST: discord_notify 키 허용 + bool 변환 (임시 CONFIG_PATH 에 저장)
-            r = client.post("/vwap/api/config", json={"real_discord_notify": "false", "virtual_discord_notify": True})
-            saved = json.load(open(os.path.join(TMP_DIR, "vwap_config.json"), encoding="utf-8"))
-            check("config 저장 허용키 + bool 변환", r.status_code == 200 and saved.get("real_discord_notify") is False
-                  and saved.get("virtual_discord_notify") is True)
-            d = VwapConfigManager.get_default_config()
-            check("기본값 real_discord_notify=True, virtual_discord_notify=False",
-                  d["real_discord_notify"] is True and d["virtual_discord_notify"] is False)
-        finally:
-            VwapCrypto.verify_session_token = orig_verify
+def test_notify_defaults():
+    print("\n5. [설정] Discord 알림 기본값")
+    d = VwapConfigManager.get_default_config()
+    check("기본값 real_discord_notify=True, virtual_discord_notify=False",
+          d["real_discord_notify"] is True and d["virtual_discord_notify"] is False)
 
 
 # ---------------------------------------------------------------------------
@@ -571,7 +498,7 @@ def main():
     print(" VWAP 봇 관측성(2단계) 검증 (네트워크 없음, 임시 DATA_DIR: %s)" % TMP_DIR)
     print("=" * 70)
     tests = [test_strategy_reasons, test_bot_reasons, test_signal_change_dedup, test_event_file,
-             test_api, test_trade_records, test_discord]
+             test_notify_defaults, test_trade_records, test_discord]
     for fn in tests:
         try:
             fn()

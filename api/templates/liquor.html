@@ -1468,11 +1468,10 @@
     function onCsvFileChange() {
         const fileInput = document.getElementById('csv-file-input');
         const hasFile = fileInput.files && fileInput.files.length > 0;
-        document.getElementById('csv-preview-btn').disabled = !hasFile;
-        document.getElementById('csv-preview-btn').classList.toggle('bg-gray-200', !hasFile);
-        document.getElementById('csv-preview-btn').classList.toggle('text-gray-500 dark:text-gray-400', !hasFile);
-        document.getElementById('csv-preview-btn').classList.toggle('bg-indigo-600', hasFile);
-        document.getElementById('csv-preview-btn').classList.toggle('text-white', hasFile);
+        const button = document.getElementById('csv-preview-btn');
+        button.disabled = !hasFile;
+        for (const name of ['bg-gray-200', 'dark:bg-dark-card', 'text-gray-500', 'dark:text-gray-400']) button.classList.toggle(name, !hasFile);
+        for (const name of ['bg-indigo-600', 'text-white']) button.classList.toggle(name, hasFile);
         document.getElementById('csv-preview-result').classList.add('hidden');
         lastCsvPreviewOk = false;
     }
@@ -1484,7 +1483,7 @@
     async function previewCsvImport() {
         const fileInput = document.getElementById('csv-file-input');
         if (!fileInput.files || fileInput.files.length === 0) return;
-        lastCsvFile = fileInput.files[0];
+        const file = lastCsvFile = fileInput.files[0];
 
         const formData = new FormData();
         formData.append('file', lastCsvFile);
@@ -1498,6 +1497,7 @@
                 body: formData
             });
             const data = await res.json();
+            if (fileInput.files[0] !== file) return;    // 기다리는 사이 다른 파일을 고름
             if (data.status !== 'success') {
                 showError('미리보기 실패: ' + (data.message || data.reason || '알 수 없는 오류') + (data.missing ? ` (누락된 컬럼: ${data.missing.join(', ')})` : ''));
                 lastCsvPreviewOk = false;

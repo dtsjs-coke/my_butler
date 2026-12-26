@@ -1,0 +1,140 @@
+{% extends "base.html" %}
+{% set static_page = true %}
+
+{% block page_title %}판단 원리{% endblock %}
+
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static', filename='trading/trading.css') }}">
+<style>
+    #pr-root { color: var(--tr-fg); word-break: keep-all; overflow-wrap: anywhere; font-size: 14px; }
+    #pr-root h2 { font-size: 24px; font-weight: 700; margin: 0 0 6px; }
+    #pr-root h3 { font-size: 18px; font-weight: 700; margin: 0 0 6px; }
+    #pr-root h4 { font-size: 15px; font-weight: 700; margin: 0 0 8px; }
+    .pr-lede, .pr-muted { color: var(--tr-muted); }
+    .pr-small { font-size: 13px; color: var(--tr-muted); }
+    .pr-section { border-top: 1px solid var(--tr-border); padding-top: 16px; margin-top: 20px; }
+    #pr-root summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; gap: 6px; font-weight: 700; }
+    #pr-root summary::before { content: "＋"; }
+    #pr-root details[open] > summary::before { content: "－"; }
+
+    .pr-layout { margin-top: 20px; }
+    .pr-nav { display: none; }
+    .pr-select { width: 100%; min-height: 44px; padding: 0 12px; border-radius: 10px; font-size: 15px;
+        background: var(--tr-surface); color: var(--tr-fg); border: 1px solid var(--tr-border); }
+    @media (min-width: 1024px) {
+        .pr-layout { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 28px; }
+        .pr-select-wrap { display: none; }
+        .pr-nav { display: block; align-self: start; position: sticky; top: 80px; max-height: calc(100vh - 100px); overflow-y: auto; }
+    }
+    .pr-nav h4 { font-size: 13px !important; color: var(--tr-muted); margin: 14px 0 4px !important; }
+    .pr-nav a { display: flex; align-items: center; min-height: 44px; padding: 0 10px; border-radius: 8px; }
+    .pr-nav a:hover { background: var(--tr-grid); }
+    .pr-nav a[aria-current="true"] { font-weight: 700; box-shadow: inset 3px 0 0 var(--tr-fg); background: var(--tr-grid); }
+
+    .pr-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin-top: 12px; }
+    .pr-facts dt { font-weight: 700; }
+    .pr-facts dd { margin: 0; }
+
+    .pr-seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--tr-border); border-radius: 10px; overflow: hidden; }
+    .pr-seg button { min-height: 44px; min-width: 56px; padding: 0 14px; }
+    .pr-seg button + button { border-left: 1px solid var(--tr-border); }
+    .pr-seg button[aria-pressed="true"] { background: var(--tr-fg); color: var(--tr-surface); font-weight: 700; }
+    .pr-variants { display: flex; flex-wrap: wrap; gap: 10px 16px; margin-top: 8px; align-items: center; }
+    .pr-variant { display: flex; align-items: center; gap: 6px; }
+    .pr-variant > span:first-child { min-width: 4.2em; }
+
+    .pr-result { font-size: 16px; font-weight: 700; margin: 10px 0 0; font-variant-numeric: tabular-nums; }
+    .pr-example { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin-top: 12px; }
+    .pr-left { min-width: 0; }
+    @media (min-width: 1280px) {
+        .pr-example { grid-template-columns: minmax(0, 1fr) 320px; grid-template-rows: auto 1fr; align-items: start; }
+        .pr-left { grid-area: 1 / 1; }
+        .pr-moment-wrap { grid-area: 1 / 2 / 3 / 3; }
+        .pr-bars { grid-area: 2 / 1; }
+    }
+
+    .pr-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--tr-muted); }
+    .pr-legend i { display: inline-block; width: 16px; border-top: 2px solid; vertical-align: middle; margin-right: 5px; }
+    .pr-readout { font-size: 13px; line-height: 20px; color: var(--tr-muted); font-variant-numeric: tabular-nums; margin: 6px 0; }
+    .pr-chart { position: relative; height: 260px; }
+    .pr-chart.is-sub { height: 130px; }
+    @media (min-width: 640px) { .pr-chart { height: 320px; } .pr-chart.is-sub { height: 140px; } }
+    .pr-chart-host { position: absolute; inset: 0; }
+    .pr-overlay { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 3; }
+    .pr-cursor { position: absolute; top: 0; bottom: 28px; width: 0; border-left: 1px solid var(--tr-fg); opacity: .55; }
+    .pr-daymark { position: absolute; top: 0; bottom: 28px; width: 0; border-left: 1px solid var(--tr-hold); opacity: .45; }
+    .pr-daymark span { position: absolute; top: 2px; left: 4px; font-size: 12px; white-space: nowrap; color: var(--tr-muted); }
+    .pr-ghost { position: absolute; width: 14px; margin-left: -7px; }
+
+    .pr-scrub { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
+    .pr-btn { min-height: 44px; min-width: 44px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--tr-border); }
+    .pr-scrub input { flex: 1; min-width: 0; height: 44px; }
+    .pr-chips { position: relative; display: flex; flex-wrap: wrap; gap: 6px; }
+    @media (max-width: 639px) {
+        .pr-chips { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; }
+        .pr-chips .pr-btn { flex: none; white-space: nowrap; }
+    }
+    .pr-chips .pr-btn { font-size: 13px; font-variant-numeric: tabular-nums; }
+    .pr-chips .pr-btn[aria-current="true"] { border-color: var(--tr-fg); font-weight: 700; }
+
+    .pr-moment-wrap { position: relative; min-width: 0; }
+    .pr-probe { position: absolute; left: 0; top: 0; width: 100%; visibility: hidden; pointer-events: none; }
+    .pr-probe.pr-moment { border-top-color: transparent; }
+    .pr-moment { border: 1px solid var(--tr-border); border-radius: 14px; padding: 14px; }
+    .pr-when { font-size: 13px; color: var(--tr-muted); font-variant-numeric: tabular-nums; }
+    .pr-done { margin: 8px 0 10px; padding-bottom: 8px; border-bottom: 1px solid var(--tr-border); line-height: 22px; }
+    .pr-deal + .pr-deal { margin-top: 8px; }
+    .pr-fills { list-style: none; margin: 0; padding: 0; }
+    .pr-fills li { padding: 8px 0; border-top: 1px solid var(--tr-border); }
+    .pr-sentence { font-size: 15px; font-weight: 700; line-height: 23px; margin: 6px 0 10px; }
+    .pr-checks { list-style: none; margin: 0; padding: 0; }
+    .pr-checks li { display: grid; grid-template-columns: 62px minmax(0, 1fr); gap: 8px; padding: 6px 0; border-top: 1px solid var(--tr-border); }
+    .pr-checks li.is-first-block { font-weight: 700; }
+    .pr-checks small { display: block; font-size: 13px; color: var(--tr-muted); font-variant-numeric: tabular-nums; }
+
+    .pr-table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+    .pr-table th, .pr-table td { text-align: left; vertical-align: top; padding: 7px 6px; border-bottom: 1px solid var(--tr-border); }
+    @media (max-width: 767px) {
+        .pr-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+        .pr-table, .pr-table tbody, .pr-table tr, .pr-table td { display: block; }
+        .pr-table tr { padding: 8px 0; border-bottom: 1px solid var(--tr-border); }
+        .pr-table td { border: 0; padding: 1px 0; }
+        .pr-table td::before { content: attr(data-label) " "; color: var(--tr-muted); }
+        .pr-table td:empty { display: none; }
+        .pr-table td.pr-name { font-weight: 700; }
+        .pr-table td.pr-name::before { content: none; }
+    }
+    .pr-formula { margin: 0; padding: 0; list-style: none; }
+    .pr-formula li { padding: 4px 0; font-variant-numeric: tabular-nums; }
+</style>
+
+<div id="pr-root">
+    <header>
+        <h2>판단 원리</h2>
+        <p class="pr-lede">봇이 언제 사고 언제 파는지 기법별로 보여 줍니다. 지어낸 가격으로 만든 예시이며, 이대로 하면 돈을 번다는 뜻이 아닙니다.</p>
+    </header>
+
+    <details id="pr-order" class="pr-section">
+        <summary>봇이 판단하는 순서</summary>
+        <ol id="pr-order-list" class="list-decimal pl-6 space-y-1"></ol>
+    </details>
+
+    <div class="pr-layout">
+        <nav id="pr-nav" class="pr-nav" aria-label="설명 고르기"></nav>
+        <div>
+            <div class="pr-select-wrap">
+                <label for="pr-select" class="pr-small">볼 항목 고르기</label>
+                <select id="pr-select" class="pr-select"></select>
+            </div>
+            <article id="pr-detail" class="mt-4"></article>
+        </div>
+    </div>
+    <noscript><p>이 화면은 자바스크립트를 켜야 보입니다.</p></noscript>
+</div>
+
+<script src="{{ url_for('static', filename='vendor/lightweight-charts-5.4.0.standalone.production.js') }}"></script>
+<script src="{{ url_for('static', filename='trading/principles-data.js') }}"></script>
+<script src="{{ url_for('static', filename='trading/chart-theme.js') }}"></script>
+<script src="{{ url_for('static', filename='trading/price-ruler.js') }}"></script>
+<script src="{{ url_for('static', filename='trading/principles.js') }}"></script>
+{% endblock %}

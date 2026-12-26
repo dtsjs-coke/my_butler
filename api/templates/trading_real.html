@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+
+{% block title %}실거래 · Butler{% endblock %}
+{% block page_title %}실거래{% endblock %}
+
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static', filename='trading/trading.css') }}">
+
+<div class="tr-root">
+    <div id="paper-subnav"></div>
+
+    {# 화면을 내려도 붙어 있는 부분: '실제 돈' 띠와 멈추기 단추. 읽기에 실패해도 남아 있어야 해서 여기에 둡니다 #}
+    <div id="real-top" class="tr-real-top">
+        <p class="tr-money-band"><b>실제 돈</b>으로 매매합니다</p>
+        <div id="real-stop" class="tr-stopbar" role="group" aria-label="멈추기" hidden>
+            <button type="button" id="real-pause" class="tr-btn">새로 사기 멈추기</button>
+            <button type="button" id="real-off" class="tr-btn">봇 끄기</button>
+            <button type="button" id="real-sell-all" class="tr-btn">모두 팔고 끄기</button>
+        </div>
+    </div>
+
+    <div id="real-other" class="tr-banner tr-warnbox" role="alert" hidden></div>
+    <div id="paper-stale" class="tr-banner" role="status" hidden></div>
+    <div id="paper-view" data-only="real"></div>
+    <noscript><p>이 화면은 자바스크립트를 켜야 보입니다. 실거래를 멈추려면 토스 앱에서 주문을 확인해 주세요.</p></noscript>
+</div>
+
+<script src="{{ url_for('static', filename='vendor/lightweight-charts-5.4.0.standalone.production.js') }}"></script>
+<script src="{{ url_for('static', filename='trading/chart-theme.js') }}"></script>
+<script src="{{ url_for('static', filename='trading/common.js') }}"></script>
+<script src="{{ url_for('static', filename='trading/charts.js') }}"></script>
+<script src="{{ url_for('static', filename='trading/price-ruler.js') }}"></script>
+<script src="{{ url_for('static', filename='trading/config-editor.js') }}"></script>
+<script src="{{ url_for('static', filename='trading/paper.js') }}"></script>
+<script src="{{ url_for('static', filename='trading/paper-detail.js') }}"></script>
+<script src="{{ url_for('static', filename='trading/real.js') }}"></script>
+{% endblock %}

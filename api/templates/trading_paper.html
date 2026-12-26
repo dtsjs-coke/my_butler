@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+
+{% block title %}가상매매 · Butler{% endblock %}
+{% block page_title %}가상매매{% endblock %}
+
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static', filename='trading/trading.css') }}">
+
+<div class="tr-root">
+    <div id="paper-subnav"></div>
+    <div id="paper-stale" class="tr-banner" role="status" hidden></div>
+    <div id="paper-view"></div>
+    <noscript><p>이 화면은 자바스크립트를 켜야 보입니다.</p></noscript>
+</div>
+
+<script src="{{ url_for('static', filename='vendor/lightweight-charts-5.4.0.standalone.production.js') }}"></script>
+<script src="{{ url_for('static', filename='trading/chart-theme.js') }}"></script>
+<script src="{{ url_for('static', filename='trading/common.js') }}"></script>
+<script src="{{ url_for('static', filename='trading/charts.js') }}"></script>
+<script src="{{ url_for('static', filename='trading/price-ruler.js') }}"></script>
+<script src="{{ url_for('static', filename='trading/config-editor.js') }}"></script>
+<script src="{{ url_for('static', filename='trading/paper.js') }}"></script>
+<script src="{{ url_for('static', filename='trading/paper-create.js') }}"></script>
+<script src="{{ url_for('static', filename='trading/paper-detail.js') }}"></script>
+{% endblock %}
